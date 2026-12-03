@@ -34,6 +34,33 @@ class SemanticTests(unittest.TestCase):
             self.assertLessEqual(len(fused), 3)
             self.assertEqual(len({r.verse.verse_id for r in fused}), len(fused))
 
+    def test_windows_cover_every_verse(self):
+        from semantic import PASSAGE_SIZE, _windows
+        for count in (1, 5, 6, 7, 10, 31, 176):
+            covered = {s + i for s in _windows(count) for i in range(PASSAGE_SIZE) if s + i < count}
+            self.assertEqual(covered, set(range(count)), count)
+
+    def test_passage_search_returns_contiguous_non_overlapping_passages(self):
+        from semantic import build_passage_index, passage_search
+        with temporary_db() as db_path:
+            conn = open_db(db_path)
+            ensure_retrieval_schema(conn)
+            conn.execute("DROP TABLE IF EXISTS passage_embeddings")
+            conn.commit()
+            conn.close()
+            self.assertGreater(build_passage_index(db_path, embed=fake_embed), 0)
+            passages = passage_search("forgive", limit=3, db_path=db_path, embed=fake_embed)
+        self.assertEqual(len(passages), 3)
+        spans = set()
+        for verses in passages:
+            self.assertEqual(len({(v.book, v.chapter) for v in verses}), 1)  # chapter-bounded
+            numbers = [v.verse for v in verses]
+            self.assertEqual(numbers, sorted(numbers))
+            ids = {v.verse_id for v in verses}
+            self.assertFalse(ids & spans)
+            spans |= ids
+        self.assertTrue(any("forgive" in v.text.lower() for v in passages[0]))
+
 
 if __name__ == "__main__":
     unittest.main()

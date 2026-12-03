@@ -23,6 +23,7 @@ class ConversationTests(unittest.TestCase):
         try:
             ensure_retrieval_schema(conn)
             conn.execute("DROP TABLE IF EXISTS verse_embeddings")  # keep tests lexical and offline
+            conn.execute("DROP TABLE IF EXISTS passage_embeddings")
             conn.commit()
         finally:
             conn.close()

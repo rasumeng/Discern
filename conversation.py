@@ -16,12 +16,14 @@ from dataclasses import dataclass
 
 from database import DB_PATH
 from retrieval import get_passage_context, search_scripture
+from safety import crisis_response
+from semantic import passage_reference
 
 DEFAULT_MODEL = "qwen2.5:0.5b"
 DEFAULT_ENDPOINT = "http://127.0.0.1:11434"
 MAX_QUESTION_LENGTH = 1000
 MAX_SEARCH_RESULTS = 4
-MAX_EVIDENCE = 12
+MAX_EVIDENCE = 15
 _CITATION_MARKER = re.compile(r"\[(E\d+)\]")
 
 
@@ -63,6 +65,7 @@ class ConversationAnswer:
     answer: str
     citations: tuple[Citation, ...]
     model: str
+    context: tuple[str, ...] = ()  # passages containing the cited verses
 
     def to_dict(self):
         return {
@@ -70,6 +73,7 @@ class ConversationAnswer:
             "answer": self.answer,
             "citations": [citation.to_dict() for citation in self.citations],
             "model": self.model,
+            "context": list(self.context),
             "semantic_grounding_verified": False,
             "verification_note": "Citation IDs are validated against retrieved verses; whether each claim is supported is not automatically verified.",
         }
@@ -137,13 +141,19 @@ class OllamaGenerator:
 
 
 def build_prompt(question, evidence):
-    """Build the bounded evidence prompt; evidence is (id, reference, text)."""
+    """Build the bounded evidence prompt.
+
+    evidence is (id, reference, text) tuples, or (passage_reference, [those tuples])
+    groups so the model sees each verse inside its surrounding passage.
+    """
+    groups = evidence if evidence and isinstance(evidence[0][1], list) else [(None, evidence)]
     verses = "\n\n".join(
-        f"[{evidence_id}] {reference}\n{text}"
-        for evidence_id, reference, text in evidence
+        (f"Passage {heading}:\n" if heading else "")
+        + "\n".join(f"[{evidence_id}] {reference}: {text}" for evidence_id, reference, text in items)
+        for heading, items in groups
     )
     return f"""You are Discern, a thoughtful Bible-study companion. Be empathetic and concise.
-Use only the Scripture evidence below for biblical claims. Do not invent Bible references, quotations, or evidence IDs. Cite claims inline with the supplied IDs exactly like [E1]. Your citations array must contain exactly the IDs used inline.
+Use only the Scripture evidence below for biblical claims. Read each verse within its passage and never use a verse to mean something its surrounding verses do not support. Do not invent Bible references, quotations, or evidence IDs. Cite claims inline with the supplied IDs exactly like [E1]. Your citations array must contain exactly the IDs used inline.
 
 Explain separately, using brief labels, (1) what the cited passage says, (2) what interpretation or application you are suggesting. Do not present one disputed Christian interpretation as universal; acknowledge meaningful disagreement where relevant. Do not claim spiritual authority or replace the user's judgment. If the passages do not address the question (for example it asks about predictions, facts outside Scripture, another person's private thoughts, or is too vague to understand), return an empty citations array instead of answering.
 
@@ -224,6 +234,20 @@ def _retrieve_question(question, *, limit, translation, db_path):
     return _lexical_retrieve(question, limit=limit, translation=translation, db_path=db_path)
 
 
+def _retrieve_passages(question, *, limit, translation, db_path):
+    """Passages (tuples of Verse) to show the model, best first."""
+    from semantic import has_passage_index, passage_search
+
+    if has_passage_index(db_path, translation):
+        return passage_search(question, limit=min(limit, 3), translation=translation, db_path=db_path)
+    # Fallback: verse hits widened by one verse each side.
+    return [
+        get_passage_context(result.verse.reference, before=1, after=1,
+                            translation=translation, db_path=db_path).verses
+        for result in _retrieve_question(question, limit=limit, translation=translation, db_path=db_path)
+    ]
+
+
 def _lexical_retrieve(question, *, limit, translation, db_path):
     """Use strict AND first, then combine safe single-term FTS hits."""
     results = search_scripture(question, limit=limit, translation=translation, db_path=db_path)
@@ -255,22 +279,27 @@ def answer_question(
     if len(question) > MAX_QUESTION_LENGTH:
         raise ValueError(f"question must be at most {MAX_QUESTION_LENGTH} characters")
 
-    results = _retrieve_question(
-        question, limit=limit, translation=translation, db_path=db_path
-    )
-    if not results:
+    crisis = crisis_response(question)
+    if crisis:
+        return ConversationAnswer(question=question.strip(), answer=crisis[1], citations=(),
+                                  model="safety:" + crisis[0])
+
+    passages = _retrieve_passages(question, limit=limit, translation=translation, db_path=db_path)
+    if not passages:
         raise NoEvidenceError("No matching Scripture was found; no answer was generated.")
 
     evidence_by_id = {}
+    passage_of = {}
+    prompt_evidence = []
     verse_ids = set()
-    for result in results:
-        context = get_passage_context(
-            result.verse.reference, before=1, after=1,
-            translation=translation, db_path=db_path,
-        )
-        for verse in context.verses:
-            if verse.note_only or verse.verse_id in verse_ids:
-                continue
+    for verses in passages:
+        verses = [v for v in verses if not v.note_only and v.verse_id not in verse_ids]
+        verses = verses[:MAX_EVIDENCE - len(evidence_by_id)]
+        if not verses:
+            continue
+        heading = passage_reference(verses)
+        items = []
+        for verse in verses:
             verse_ids.add(verse.verse_id)
             evidence_id = f"E{len(evidence_by_id) + 1}"
             evidence_by_id[evidence_id] = Citation(
@@ -279,30 +308,32 @@ def answer_question(
                 text=verse.text,
                 translation=verse.translation,
             )
-            if len(evidence_by_id) >= MAX_EVIDENCE:
-                break
-        if len(evidence_by_id) >= MAX_EVIDENCE:
-            break
+            passage_of[evidence_id] = heading
+            items.append((evidence_id, verse.reference, verse.text))
+        prompt_evidence.append((heading, items))
 
     if not evidence_by_id:
         raise NoEvidenceError("Search results contained no Scripture text; no answer was generated.")
-
-    prompt_evidence = [
-        (citation.evidence_id, citation.reference, citation.text)
-        for citation in evidence_by_id.values()
-    ]
     generate = generator or OllamaGenerator(
         model=model,
         endpoint=os.environ.get("DISCERN_OLLAMA_ENDPOINT", DEFAULT_ENDPOINT),
     )
-    response = generate(build_prompt(question.strip(), prompt_evidence))
-    if isinstance(response, dict) and response.get("citations") == []:
-        # Model declined; never show its uncited text.
-        raise NoEvidenceError("The Scripture passages found don't address this question; no answer was generated.")
-    citations = validate_citations(response, evidence_by_id)
+    prompt = build_prompt(question.strip(), prompt_evidence)
+    for attempt in range(2):  # small models occasionally garble citations; retry once
+        response = generate(prompt)
+        if isinstance(response, dict) and response.get("citations") == []:
+            # Model declined; never show its uncited text.
+            raise NoEvidenceError("The Scripture passages found don't address this question; no answer was generated.")
+        try:
+            citations = validate_citations(response, evidence_by_id)
+            break
+        except InvalidModelResponseError:
+            if attempt:
+                raise
     return ConversationAnswer(
         question=question.strip(),
         answer=response["answer"].strip(),
         citations=citations,
+        context=tuple(dict.fromkeys(passage_of[c.evidence_id] for c in citations)),
         model=model if generator is None else getattr(generator, "model", "injected"),
     )

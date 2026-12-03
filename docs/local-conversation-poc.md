@@ -55,3 +55,13 @@ Do not ship based only on valid citation IDs. The model can cite a real verse wh
 - A similarity cutoff cannot implement abstention: top nomic cosine scores for out-of-scope questions (0.69–0.75) sit inside the range for answerable ones (0.63–0.84).
 - Instead the prompt asks the model to return an empty citations array when the passages don't address the question; the app then shows a fixed decline and never the uncited model text.
 - Full benchmark through the chat with hybrid retrieval: `qwen3.5:2b` completed 23/24 (one citation-marker mismatch) but declined only 1/4 out-of-scope questions. `qwen3.5:4b` on a 9-question subset declined 3/4 out-of-scope, but also declined grief (R10), communion (R18; retrieved evidence was in fact irrelevant) and predestination (R19).
+
+## Crisis handling and passage context (2026-12-03)
+
+**Crisis check** (`safety.py`) runs before retrieval. Phrases signalling suicide/self-harm or abuse return a fixed, human-written message with crisis resources (US 988, 911, National DV Hotline, findahelpline.com); no Scripture or model output is shown. Phrase matching only: it misses indirect wording and its resources are US-centric. Needs review by someone with crisis-care experience before real users.
+
+**Passage search** (`semantic.py build-passages`): chapter-bounded 5-verse windows (stride 3; 9,968 passages) embedded with nomic. Ranking fuses passage similarity, verse-level semantic hits, and strict all-words FTS matches (the single-word fallback was too noisy and dragged in unrelated passages). The model gets up to 3 non-overlapping passages (≤15 verses) grouped under passage headings, and is told not to use a verse against its surrounding context. Answers list the passages behind cited verses as "Read in context".
+
+Against draft labels, passages contained a labeled verse for 10/20 questions vs 14/20 for 15 independent verses — fewer distinct places, but several "misses" are on-topic (e.g. Colossians 3:13–17 for Jesus on forgiveness, Deuteronomy 15:7–11 for helping the poor, Lamentations 3:22–26 for waiting in prayer). Labels need review before this comparison means much.
+
+Full benchmark through the chat (`qwen3.5:2b`, one retry on invalid citations): 19/20 answered (1 citation error), declined 2/3 abstention cases, answered the vague R24.

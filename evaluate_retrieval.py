@@ -11,7 +11,7 @@ from pathlib import Path
 from database import DB_PATH
 from retrieval import search_scripture
 
-SYSTEMS = ("fts", "conversation", "expansion", "semantic", "hybrid")
+SYSTEMS = ("fts", "conversation", "expansion", "semantic", "hybrid", "passage")
 BENCHMARK_PATH = Path(__file__).with_name("retrieval_benchmark.json")
 
 
@@ -68,6 +68,11 @@ def evaluate(benchmark, *, db_path=DB_PATH, system="fts", k=10):
                     item["question"], limit=4,
                     translation=benchmark["corpus"]["translation"], db_path=db_path,
                 )
+            elif system == "passage":
+                from semantic import passage_search
+                passages = passage_search(item["question"], limit=3,
+                                          translation=benchmark["corpus"]["translation"], db_path=db_path)
+                results = [ExpandedVerseResult(v.reference) for p in passages for v in p][:k]
             elif system in {"semantic", "hybrid"}:
                 search = semantic_search if system == "semantic" else hybrid_search
                 results = search(item["question"], limit=k,

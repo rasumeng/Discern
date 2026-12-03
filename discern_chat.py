@@ -49,10 +49,14 @@ def main(argv=None):
     else:
         print(f"Q: {result.question}\n")
         print(result.answer)
+        if not result.citations:  # crisis response: no Scripture or model output
+            return 0
         print("\nScripture cited:")
         for citation in result.citations:
             print(f"  [{citation.evidence_id}] {citation.reference} ({citation.translation})")
             print(f"    {citation.text}")
+        if result.context:
+            print("\nRead in context: " + "; ".join(result.context))
         print("\nPrototype note: generated interpretation is not independently verified; read the cited passages in context.")
         print(f"\nLocal model: {result.model}")
     return 0
