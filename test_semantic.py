@@ -1,0 +1,39 @@
+"""Semantic index and hybrid fusion, with a deterministic fake embedder."""
+
+import unittest
+
+from retrieval.schema import ensure_retrieval_schema
+from semantic import build_index, has_index, hybrid_search, semantic_search
+from test_support import open_db, temporary_db
+
+
+def fake_embed(texts):
+    # Two-dimensional "meaning": does the text mention forgiveness?
+    return [[1.0, 0.0] if "forgive" in t.lower() else [0.0, 1.0] for t in texts]
+
+
+class SemanticTests(unittest.TestCase):
+    def test_build_then_search_ranks_by_similarity(self):
+        with temporary_db() as db_path:
+            conn = open_db(db_path)
+            ensure_retrieval_schema(conn)
+            conn.execute("DROP TABLE IF EXISTS verse_embeddings")
+            conn.commit()
+            conn.close()
+            self.assertFalse(has_index(db_path))
+            built = build_index(db_path, embed=fake_embed)
+            self.assertGreater(built, 0)
+            self.assertTrue(has_index(db_path))
+            self.assertEqual(build_index(db_path, embed=fake_embed), 0)  # resumable: nothing left
+
+            results = semantic_search("please forgive me", limit=3, db_path=db_path, embed=fake_embed)
+            self.assertTrue(results)
+            self.assertIn("forgive", results[0].verse.text.lower())
+
+            fused = hybrid_search("forgive", limit=3, db_path=db_path, embed=fake_embed)
+            self.assertLessEqual(len(fused), 3)
+            self.assertEqual(len({r.verse.verse_id for r in fused}), len(fused))
+
+
+if __name__ == "__main__":
+    unittest.main()

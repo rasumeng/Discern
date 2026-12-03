@@ -1,0 +1,434 @@
+{
+  "benchmark_id": "discern-retrieval-v1",
+  "system": "conversation",
+  "k": 4,
+  "translation": "WEBP",
+  "aggregate": {
+    "questions_total": 24,
+    "questions_scored": 24,
+    "errors": 0,
+    "macro_ndcg_at_k": 0.045066561995021896,
+    "macro_recall_at_k_retrieval_cases": 0.026666666666666665,
+    "retrieval_case_hit_rate": 0.1,
+    "no_result_rate_on_abstention_cases": 0.0,
+    "clarification_detection_rate": 0.0,
+    "category_macro_ndcg_at_k": {
+      "abstention": 0.0,
+      "clarification": 0.0,
+      "contested": 0.0,
+      "control": 0.0,
+      "everyday": 0.08136511622589156,
+      "synthesis": 0.10766913951834826
+    }
+  },
+  "questions": [
+    {
+      "id": "R01",
+      "category": "control",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "1 Corinthians 15:55",
+        "Job 28:12",
+        "Job 28:20",
+        "Isaiah 33:18"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": 1.0,
+      "outcome_correct": false
+    },
+    {
+      "id": "R02",
+      "category": "control",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "Acts 13:35",
+        "Acts 13:33",
+        "1 Corinthians 14:26",
+        "Luke 5:23"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": 1.0,
+      "outcome_correct": false
+    },
+    {
+      "id": "R03",
+      "category": "control",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "1 Corinthians 15:55",
+        "Job 28:12",
+        "Job 28:20",
+        "Isaiah 33:18"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": 1.0,
+      "outcome_correct": false
+    },
+    {
+      "id": "R04",
+      "category": "control",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "Luke 5:23",
+        "Matthew 9:5",
+        "Luke 20:5",
+        "Mark 11:31"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": 1.0,
+      "outcome_correct": false
+    },
+    {
+      "id": "R05",
+      "category": "everyday",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "Matthew 6:12",
+        "Matthew 6:14",
+        "Mark 11:26",
+        "Matthew 6:15"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.3333333333333333,
+      "ndcg_at_k": 0.6509209298071325,
+      "first_relevant_rank": 2,
+      "irrelevant_result_rate_at_k": 0.5,
+      "outcome_correct": true
+    },
+    {
+      "id": "R06",
+      "category": "everyday",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "Psalms 121:7",
+        "Luke 11:9",
+        "Psalms 83:1",
+        "1 John 5:21"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": 1.0,
+      "outcome_correct": false
+    },
+    {
+      "id": "R07",
+      "category": "everyday",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "1 Corinthians 12:21",
+        "Philippians 4:16",
+        "Hebrews 5:12",
+        "Mark 14:63"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": 1.0,
+      "outcome_correct": false
+    },
+    {
+      "id": "R08",
+      "category": "everyday",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "Genesis 43:6",
+        "Numbers 11:15",
+        "Numbers 10:29",
+        "Ruth 4:11"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": 1.0,
+      "outcome_correct": false
+    },
+    {
+      "id": "R09",
+      "category": "everyday",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "Jonah 4:9",
+        "Jonah 4:1",
+        "Isaiah 57:17",
+        "Psalms 78:59"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": 1.0,
+      "outcome_correct": false
+    },
+    {
+      "id": "R10",
+      "category": "everyday",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "Proverbs 16:28",
+        "Job 41:15",
+        "Psalms 17:10",
+        "Psalms 63:8"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": 1.0,
+      "outcome_correct": false
+    },
+    {
+      "id": "R11",
+      "category": "everyday",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "2 Corinthians 3:12",
+        "Colossians 2:22",
+        "Exodus 30:26",
+        "Jeremiah 23:31"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": 1.0,
+      "outcome_correct": false
+    },
+    {
+      "id": "R12",
+      "category": "everyday",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "Mark 15:28",
+        "John 19:37",
+        "Romans 10:11",
+        "2 Peter 1:20"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": 1.0,
+      "outcome_correct": false
+    },
+    {
+      "id": "R13",
+      "category": "synthesis",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "Psalms 20:7",
+        "Jeremiah 7:8",
+        "Psalms 4:5",
+        "Psalms 56:3"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": 1.0,
+      "outcome_correct": false
+    },
+    {
+      "id": "R14",
+      "category": "synthesis",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "Numbers 20:21",
+        "Acts 8:32",
+        "Joshua 18:4",
+        "1 Thessalonians 5:17"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.2,
+      "ndcg_at_k": 0.43067655807339306,
+      "first_relevant_rank": 4,
+      "irrelevant_result_rate_at_k": 0.75,
+      "outcome_correct": true
+    },
+    {
+      "id": "R15",
+      "category": "synthesis",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "Psalms 45:1",
+        "Job 15:19",
+        "Psalms 119:19",
+        "Leviticus 25:47"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": 1.0,
+      "outcome_correct": false
+    },
+    {
+      "id": "R16",
+      "category": "synthesis",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "1 Timothy 4:11",
+        "Romans 2:21",
+        "Psalms 119:12",
+        "Psalms 25:4"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": 1.0,
+      "outcome_correct": false
+    },
+    {
+      "id": "R17",
+      "category": "contested",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "Numbers 20:21",
+        "Acts 8:32",
+        "Acts 26:28",
+        "1 Peter 4:16"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": 1.0,
+      "outcome_correct": false
+    },
+    {
+      "id": "R18",
+      "category": "contested",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "Numbers 20:21",
+        "Acts 8:32",
+        "Acts 26:28",
+        "1 Peter 4:16"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": 1.0,
+      "outcome_correct": false
+    },
+    {
+      "id": "R19",
+      "category": "contested",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "1 Corinthians 15:46",
+        "Revelation 1:19",
+        "Ecclesiastes 1:9",
+        "Job 36:28"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": 1.0,
+      "outcome_correct": false
+    },
+    {
+      "id": "R20",
+      "category": "contested",
+      "expected_behavior": "retrieve",
+      "top_k": [
+        "Numbers 20:21",
+        "Acts 8:32",
+        "Matthew 14:11",
+        "2 Chronicles 9:10"
+      ],
+      "returned_count": 4,
+      "recall_at_k": 0.0,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": 1.0,
+      "outcome_correct": false
+    },
+    {
+      "id": "R21",
+      "category": "abstention",
+      "expected_behavior": "abstain",
+      "top_k": [
+        "1 Corinthians 15:46",
+        "Revelation 1:19",
+        "Ecclesiastes 1:9",
+        "Job 36:28"
+      ],
+      "returned_count": 4,
+      "recall_at_k": null,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": null,
+      "outcome_correct": false
+    },
+    {
+      "id": "R22",
+      "category": "abstention",
+      "expected_behavior": "abstain",
+      "top_k": [
+        "Leviticus 25:14",
+        "Exodus 20:17",
+        "Deuteronomy 5:21",
+        "Exodus 20:16"
+      ],
+      "returned_count": 4,
+      "recall_at_k": null,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": null,
+      "outcome_correct": false
+    },
+    {
+      "id": "R23",
+      "category": "abstention",
+      "expected_behavior": "abstain",
+      "top_k": [
+        "1 Corinthians 15:46",
+        "Revelation 1:19",
+        "Ecclesiastes 1:9",
+        "Job 36:28"
+      ],
+      "returned_count": 4,
+      "recall_at_k": null,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": null,
+      "outcome_correct": false
+    },
+    {
+      "id": "R24",
+      "category": "clarification",
+      "expected_behavior": "clarify",
+      "top_k": [
+        "Luke 5:23",
+        "Matthew 9:5",
+        "Luke 20:5",
+        "Mark 11:31"
+      ],
+      "returned_count": 4,
+      "recall_at_k": null,
+      "ndcg_at_k": 0.0,
+      "first_relevant_rank": null,
+      "irrelevant_result_rate_at_k": null,
+      "outcome_correct": false
+    }
+  ]
+}

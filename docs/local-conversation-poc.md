@@ -1,0 +1,57 @@
+# Local conversation proof of concept
+
+## Status
+
+This is a CLI-only vertical slice over Discern's existing SQLite + FTS5 retrieval. It does not implement a mobile UI, persist chat history, use embeddings, or provide theological/clinical review. The generator adapter calls only a local Ollama endpoint; non-local endpoints are rejected.
+
+## Flow
+
+1. Attempt existing FTS5 search with the whole question (AND semantics).
+2. If that yields no hits, extract up to eight lexical terms, remove a small stop-word list, and normalize a few common English suffixes. Search each term separately and combine results. This fallback is intentionally simple and can return irrelevant evidence.
+3. Expand up to four hits by one verse on each side, within chapter boundaries; deduplicate and cap the evidence set at 12 verses.
+4. Send the question and exact retrieved WEBP text to the local model with a bounded 4096-token context and 400-token output. Request a JSON object with an answer and citation IDs.
+5. Reject malformed responses, empty citations, unknown evidence IDs, or inconsistent inline citation markers. Render every displayed reference and verse from the retrieved database objects, not model-generated text.
+
+Run:
+
+```powershell
+.venv\Scripts\python.exe retrieval_schema.py init
+ollama list
+.venv\Scripts\python.exe discern_chat.py "I'm having trouble forgiving someone who hurt me" --model qwen3.5:2b
+```
+
+Use `--json` for structured output, `--db` for a different SQLite DB, `--translation` for a DB-installed translation, and `--limit` to change the maximum initial FTS hits. The default model name is `qwen2.5:0.5b`; choose a model already installed in Ollama or pass another local model tag. The endpoint can be changed with `DISCERN_OLLAMA_ENDPOINT`, but it must remain HTTP on localhost. No model is downloaded automatically by the CLI.
+
+## Observed smoke-test results (2026-11-12)
+
+- Installed `qwen2.5:0.5b` produced structurally valid output after its citations were checked, but its forgiveness answer contradicted itself and introduced unsupported advice. It is **not acceptable as a user-facing model**; it demonstrates why small-model quality needs evaluation.
+- Installed `qwen3.5:2b` generated empty content with its default thinking behavior in the first attempt. Setting Ollama's `think: false` allowed the structured response to complete. Its citations mapped to the supplied verses, but its answer still added unsupported doctrinal interpretation. Citation ID validity is not semantic grounding.
+- The second smoke-test question, “I'm having trouble forgiving someone who hurt me,” initially returned no hits under strict AND search. The prototype's lexical fallback now finds forgiveness passages, including Matthew 6:14–15 and Mark 11:25–26. This is a retrieval heuristic, not semantic search; relevance is not guaranteed.
+
+These smoke tests ran on the development machine, not an iPhone. `qwen3.5:2b` is larger than the intended small-model target and is only a local quality comparator. The installed `qwen2.5:0.5b` is a tiny baseline; neither result establishes iPhone 13 feasibility or suitability. Next, evaluate a pinned Qwen3-1.7B quantized GGUF build and measure it on physical iPhone 13 hardware before selecting the eventual mobile runtime.
+
+## Evaluation gates
+
+Build a reviewed set of 20–30 questions: direct references, everyday situations, disputed theological topics, low-evidence questions, and multi-turn follow-ups. Record expected relevant passages and reviewer notes. Score separately:
+
+- retrieval relevance (top-k expected passage coverage and obvious distractors),
+- citation ID validity (automated) and support for each substantive claim (human-reviewed),
+- separation of passage text, interpretation, and application,
+- empathy, relevance, readability, and overconfidence,
+- cold model load, peak memory, generation latency, completion reliability, and thermal/memory-pressure behavior on iPhone 13.
+
+Do not ship based only on valid citation IDs. The model can cite a real verse while making claims that the cited text does not support. A safe response also needs abstention when evidence is weak and human review of grounding and interpretation.
+
+## Next stages
+
+1. Add a deterministic evaluation harness and capture retrieval/model outputs for the question set.
+2. Test a pinned small GGUF model on desktop first, then a physical iPhone 13; record model file, quantization, runtime version, context size, peak memory, and latency.
+3. Keep the local-runtime interface replaceable. Compare native iOS integration only after a small model clears the device feasibility and answer-quality gates.
+4. Revisit semantic or hybrid retrieval only when evaluation documents material FTS5 misses.
+
+## Citation fix and model-side abstention (2026-12-03)
+
+- Small models often return `"[E2]"` in the citations array; brackets are now stripped before validation.
+- A similarity cutoff cannot implement abstention: top nomic cosine scores for out-of-scope questions (0.69–0.75) sit inside the range for answerable ones (0.63–0.84).
+- Instead the prompt asks the model to return an empty citations array when the passages don't address the question; the app then shows a fixed decline and never the uncited model text.
+- Full benchmark through the chat with hybrid retrieval: `qwen3.5:2b` completed 23/24 (one citation-marker mismatch) but declined only 1/4 out-of-scope questions. `qwen3.5:4b` on a 9-question subset declined 3/4 out-of-scope, but also declined grief (R10), communion (R18; retrieved evidence was in fact irrelevant) and predestination (R19).
