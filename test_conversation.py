@@ -94,7 +94,7 @@ class ConversationTests(unittest.TestCase):
         from conversation import NoEvidenceError
         with temporary_db() as db_path:
             self.prepare_db(db_path)
-            with self.assertRaisesRegex(NoEvidenceError, "don't address"):
+            with self.assertRaisesRegex(NoEvidenceError, "couldn't find a passage"):
                 answer_question("forgive trespasses", db_path=db_path,
                                 generator=self.generator({"answer": "Earthquakes happen.", "citations": []}))
 
@@ -112,6 +112,18 @@ class ConversationTests(unittest.TestCase):
         # Model dumped every ID in the list but only relied on E2 in the text.
         cited = validate_citations({"answer": "See [E2].", "citations": ["E1", "E2", "E3"]}, evidence)
         self.assertEqual(cited, ("Mark 11:25",))
+
+    def test_unmarked_citation_dump_is_capped(self):
+        evidence = {f"E{i}": f"Verse {i}" for i in range(1, 16)}
+        cited = validate_citations({"answer": "No markers.", "citations": list(evidence)}, evidence)
+        self.assertEqual(len(cited), 4)
+
+    def test_combined_markers_count_and_are_split(self):
+        from conversation import _split_markers
+        evidence = {"E1": "Psalms 119:25", "E2": "Psalms 119:26", "E3": "Psalms 119:27"}
+        cited = validate_citations({"answer": "Revive me [E1]. Teach me [E2, E3].", "citations": []}, evidence)
+        self.assertEqual(cited, ("Psalms 119:25", "Psalms 119:26", "Psalms 119:27"))
+        self.assertEqual(_split_markers("Teach me [E2, E3]."), "Teach me [E2][E3].")
 
     def test_invented_ids_are_dropped_and_garbled_ids_cleaned(self):
         evidence = {"E1": "Matthew 6:14", "E15": "Luke 6:37"}

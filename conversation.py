@@ -31,7 +31,24 @@ DEFAULT_ENDPOINT = "http://127.0.0.1:11434"
 MAX_QUESTION_LENGTH = 1000
 MAX_SEARCH_RESULTS = 4
 MAX_EVIDENCE = 15
-_CITATION_MARKER = re.compile(r"\[(E\d+)\]")
+MAX_UNMARKED_CITATIONS = 4
+# Said when no passage fits: an invitation to keep talking, not an error.
+NO_ANSWER_NUDGE = (
+    "I couldn't find a passage that speaks to that directly. "
+    "Could you tell me a bit more about what's going on?"
+)
+# Matches "[E2]" and the combined form small models also write, "[E2, E3]".
+_CITATION_MARKER = re.compile(r"\[\s*E\d+(?:\s*,\s*E\d+)*\s*\]")
+
+
+def _marker_ids(text):
+    """Evidence IDs cited inline, in order."""
+    return re.findall(r"E\d+", " ".join(_CITATION_MARKER.findall(text)))
+
+
+def _split_markers(text):
+    """Rewrite "[E2, E3]" as "[E2][E3]" so every client renders one form."""
+    return _CITATION_MARKER.sub(lambda m: "".join(f"[{i}]" for i in re.findall(r"E\d+", m.group())), text)
 
 
 class ConversationError(Exception):
@@ -192,7 +209,7 @@ def partial_answer(raw):
     return "".join(text)
 
 
-def build_prompt(question, evidence, concern=None):
+def build_prompt(question, evidence, concern=None, transcript=""):
     """Build the bounded evidence prompt.
 
     evidence is (id, reference, text) tuples, or (passage_reference, [those tuples])
@@ -205,6 +222,8 @@ def build_prompt(question, evidence, concern=None):
         for heading, items in groups
     )
     safety_note = f"\nIMPORTANT: {CONCERN_GUIDANCE[concern]}\n" if concern else ""
+    conversation = (f"Conversation so far (answer the latest message in light of it):\n{transcript}\n\n"
+                    if transcript else "")
     return f"""You are Discern, a Bible-study companion. Talk like a caring, wise friend, not a chatbot: respond to what the person actually means, in plain, warm language, and keep it short. Don't seize on a single word. If what they mean is unclear, respond to what is clear and gently ask what they mean instead of assuming.
 {safety_note}
 Use only the Scripture evidence below for biblical claims. Read each verse within its passage and never use a verse to mean something its surrounding verses do not support. Do not invent Bible references, quotations, or evidence IDs. Cite only the few verses you actually rely on, inline right after the sentence they support, exactly like [E1]. Put those same IDs in the citations array.
@@ -213,7 +232,7 @@ Make it clear which parts are what a passage says and which are your own suggest
 
 Return a JSON object with string field "answer" and array-of-string field "citations". Cite only the evidence IDs below.
 
-User question:
+{conversation}User's latest message:
 {question}
 
 Scripture evidence:
@@ -228,7 +247,7 @@ def validate_citations(response, evidence_by_id):
     citation_ids = response.get("citations")
     if not isinstance(answer, str) or not answer.strip():
         raise InvalidModelResponseError("Model response has no answer text")
-    markers = _CITATION_MARKER.findall(answer)
+    markers = _marker_ids(answer)
     if not markers and (not isinstance(citation_ids, list) or not citation_ids):
         raise InvalidModelResponseError("Model must cite at least one evidence ID")
     # Inline markers show which verse backs which sentence, so they win over the list.
@@ -238,6 +257,10 @@ def validate_citations(response, evidence_by_id):
     valid = [item for item in dict.fromkeys(candidates) if item in evidence_by_id]
     if not valid:
         raise InvalidModelResponseError("Model cited unknown evidence ID")
+    if not markers:
+        # Without inline markers the list is often every ID it was given; keep the first few.
+        # shortcut: first 4 listed, not the most relevant; markers are the real fix (prompt).
+        valid = valid[:MAX_UNMARKED_CITATIONS]
     return tuple(evidence_by_id[item] for item in valid)
 
 
@@ -324,8 +347,11 @@ def answer_question(
     generator=None,
     classifier=None,
     on_event=None,
+    history=(),
 ):
     """Screen for crisis, retrieve evidence, ask a local model, then validate citation IDs.
+
+    history: earlier messages, oldest first, as {"role": "user" | "assistant", "text": str}.
 
     on_event(dict) receives progress for streaming UIs: {"type": "status", "stage": ...},
     {"type": "evidence", "refs": {id: reference}}, {"type": "text", "text": answer_so_far},
@@ -336,24 +362,42 @@ def answer_question(
         raise ValueError("question must be a non-empty string")
     if len(question) > MAX_QUESTION_LENGTH:
         raise ValueError(f"question must be at most {MAX_QUESTION_LENGTH} characters")
+    history = _clean_history(history)
+    transcript = _transcript(history)
 
     # Either check only raises a flag; the answer model is told, and help lines are attached.
-    concern, footer = None, ""
+    concern, footer, category = None, "", None
     emit({"type": "status", "stage": "reading"})
-    crisis = crisis_response(question)
+    # Check earlier messages too: a flag raised a few messages ago still matters now.
+    earlier = [m["text"] for m in history if m["role"] == "user"]
+    crisis = next(filter(None, (crisis_response(text) for text in [question, *reversed(earlier)])), None)
     if crisis:
         concern = crisis[0]
     else:
         classify = classifier or ModelCrisisClassifier(
             model, endpoint=os.environ.get("DISCERN_OLLAMA_ENDPOINT", DEFAULT_ENDPOINT))
         try:
-            category = classify(question.strip())
+            category = classify(question.strip(), transcript) if transcript else classify(question.strip())
             concern = category if category in CRISIS_MESSAGES else None
         except Exception:  # model down or garbled: fail toward safety, not silence
             footer = SAFETY_FOOTER
 
+    # Backstop: a real question must never skip Scripture, and pleasantries are short.
+    # shortcut: word count, not meaning; revisit if short real questions get misread as chat.
+    if category == "chat" and len(question.split()) > 4:
+        category = "none"
+    # Ask "what's going on?" only until they've said: once any message explains, answer instead.
+    # shortcut: "explains" = more than 10 words; revisit if short explanations get asked about again.
+    if category == "open" and any(len(text.split()) > 10 for text in [question, *earlier]):
+        category = "none"
+    if category in ("chat", "open"):
+        return _chat(question.strip(), category, transcript, model=model, generator=generator,
+                     emit=emit, stream=on_event is not None)
+
+    # A follow-up like "so what do I do then" has no searchable content of its own.
+    search_text = " ".join([*earlier[-1:], question.strip()])
     try:
-        result = _answer(question.strip(), concern, db_path=db_path, model=model,
+        result = _answer(question.strip(), concern, transcript, search_text, db_path=db_path, model=model,
                          translation=translation, limit=limit, generator=generator, emit=emit,
                          stream=on_event is not None)
     except ConversationError:
@@ -367,12 +411,82 @@ def answer_question(
                               context=result.context, model=result.model, concern=concern)
 
 
-def _answer(question, concern, *, db_path, model, translation, limit, generator, emit, stream):
+MAX_HISTORY = 6  # messages; enough for follow-ups without crowding the 4096-token context
+MAX_HISTORY_TEXT = 600  # characters per message
+
+
+def _clean_history(history):
+    """Keep only well-formed recent messages; history comes from the phone, so trust nothing."""
+    cleaned = []
+    for item in history or ():
+        if (isinstance(item, dict) and item.get("role") in ("user", "assistant")
+                and isinstance(item.get("text"), str) and item["text"].strip()):
+            cleaned.append({"role": item["role"], "text": item["text"].strip()[:MAX_HISTORY_TEXT]})
+    return cleaned[-MAX_HISTORY:]
+
+
+def _transcript(history):
+    return "\n".join(("Them: " if m["role"] == "user" else "You (Discern): ") + m["text"] for m in history)
+
+
+CHAT_GUIDANCE = {
+    "chat": "They just sent a greeting or small talk. Reply the way a friend would and match their tone. "
+            "You can invite them to share what's on their mind, but don't assume they need help.",
+    "open": "They've said they're struggling or how they feel, but not what is going on. Don't give advice or "
+            "answers yet. Respond like a caring friend: acknowledge it warmly in a few words, then gently ask "
+            "what's going on or what's been weighing on them. Keep it to one question.",
+}
+
+CHAT_PROMPT = """You are Discern, a Bible-study companion who talks like a warm, caring friend.
+{guidance}
+Reply briefly (one or two short sentences) and naturally, like a text from a friend, not a chatbot.
+Do not quote, cite, or make any claims about the Bible or God's views here; that only happens once you know what they're asking.
+{transcript}
+Return a JSON object with a string field "answer".
+
+Their latest message:
+{question}"""
+
+CHAT_SCHEMA = {
+    "type": "object",
+    "properties": {"answer": {"type": "string"}},
+    "required": ["answer"],
+    "additionalProperties": False,
+}
+
+
+def _chat(question, category, transcript, *, model, generator, emit, stream):
+    """Short friendly reply, no Scripture: small talk ("chat"), or asking what's wrong ("open")."""
+    generate = generator or OllamaGenerator(
+        model=model, endpoint=os.environ.get("DISCERN_OLLAMA_ENDPOINT", DEFAULT_ENDPOINT),
+        schema=CHAT_SCHEMA, num_predict=120, temperature=0.6,
+    )
+    emit({"type": "status", "stage": "writing"})
+
+    def on_text(raw):
+        emit({"type": "text", "text": partial_answer(raw)})
+
+    prompt = CHAT_PROMPT.format(
+        guidance=CHAT_GUIDANCE[category], question=question,
+        transcript=f"\nConversation so far:\n{transcript}\n" if transcript else "",
+    )
+    response = generate(prompt, on_text=on_text) if stream else generate(prompt)
+    answer = response.get("answer") if isinstance(response, dict) else None
+    if not isinstance(answer, str) or not answer.strip():
+        answer = ("I'm sorry it's been hard. Do you want to tell me what's going on?" if category == "open"
+                  else "Hi! It's good to hear from you. What's on your mind today?")
+    # A chat reply must not carry Bible claims without verses; drop any stray citation markers.
+    answer = _CITATION_MARKER.sub("", answer).strip()
+    return ConversationAnswer(question=question, answer=answer, citations=(),
+                              model="chat:" + (model if generator is None else getattr(generator, "model", "injected")))
+
+
+def _answer(question, concern, transcript, search_text, *, db_path, model, translation, limit, generator, emit, stream):
     """Retrieve passages, generate, and validate citations."""
     emit({"type": "status", "stage": "searching"})
-    passages = _retrieve_passages(question, limit=limit, translation=translation, db_path=db_path)
+    passages = _retrieve_passages(search_text, limit=limit, translation=translation, db_path=db_path)
     if not passages:
-        raise NoEvidenceError("No matching Scripture was found; no answer was generated.")
+        raise NoEvidenceError(NO_ANSWER_NUDGE)
 
     evidence_by_id = {}
     passage_of = {}
@@ -399,12 +513,12 @@ def _answer(question, concern, *, db_path, model, translation, limit, generator,
         prompt_evidence.append((heading, items))
 
     if not evidence_by_id:
-        raise NoEvidenceError("Search results contained no Scripture text; no answer was generated.")
+        raise NoEvidenceError(NO_ANSWER_NUDGE)
     generate = generator or OllamaGenerator(
         model=model,
         endpoint=os.environ.get("DISCERN_OLLAMA_ENDPOINT", DEFAULT_ENDPOINT),
     )
-    prompt = build_prompt(question, prompt_evidence, concern=concern)
+    prompt = build_prompt(question, prompt_evidence, concern=concern, transcript=transcript)
     emit({"type": "evidence", "refs": {eid: c.reference for eid, c in evidence_by_id.items()}})
     emit({"type": "status", "stage": "writing"})
     shown = [""]
@@ -422,9 +536,9 @@ def _answer(question, concern, *, db_path, model, translation, limit, generator,
         # Only stream when someone is listening; injected test generators take just the prompt.
         response = generate(prompt, on_text=on_text) if stream else generate(prompt)
         if isinstance(response, dict) and response.get("citations") == [] \
-                and not _CITATION_MARKER.findall(str(response.get("answer", ""))):
+                and not _marker_ids(str(response.get("answer", ""))):
             # Model declined; never show its uncited text.
-            raise NoEvidenceError("The Scripture passages found don't address this question; no answer was generated.")
+            raise NoEvidenceError(NO_ANSWER_NUDGE)
         try:
             citations = validate_citations(response, evidence_by_id)
             break
@@ -433,7 +547,7 @@ def _answer(question, concern, *, db_path, model, translation, limit, generator,
                 raise
     return ConversationAnswer(
         question=question,
-        answer=response["answer"].strip(),
+        answer=_split_markers(response["answer"].strip()),
         citations=citations,
         context=tuple(dict.fromkeys(passage_of[c.evidence_id] for c in citations)),
         model=model if generator is None else getattr(generator, "model", "injected"),

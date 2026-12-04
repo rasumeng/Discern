@@ -15,6 +15,7 @@ export type Reply =
       concern: 'suicide' | 'abuse' | null; // a safety check flagged this question
     }
   | { kind: 'crisis'; answer: string; concern: 'suicide' | 'abuse' } // fixed message when no answer could be made
+  | { kind: 'chat'; answer: string } // reply to a greeting or small talk: no Scripture
   | { kind: 'no_answer' | 'model_unavailable' | 'model_error' | 'bad_request' | 'offline'; message: string };
 
 // Progress while an answer is on its way (see answer_question's on_event on the server).
@@ -27,7 +28,13 @@ export type Progress =
 // Set EXPO_PUBLIC_DISCERN_API in app/.env to your PC's address on the Wi-Fi network.
 export const API_URL = process.env.EXPO_PUBLIC_DISCERN_API ?? 'http://192.168.1.201:8765';
 
-export async function ask(question: string, onProgress: (p: Progress) => void): Promise<Reply> {
+export type Message = { role: 'user' | 'assistant'; text: string };
+
+export async function ask(
+  question: string,
+  history: Message[], // earlier messages, oldest first, so follow-ups make sense
+  onProgress: (p: Progress) => void,
+): Promise<Reply> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 120_000); // small local models can be slow
   try {
@@ -35,7 +42,7 @@ export async function ask(question: string, onProgress: (p: Progress) => void): 
     const response = await fetch(`${API_URL}/api/ask/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, history }),
       signal: controller.signal,
     });
     if (!response.body) throw new Error('no response body');

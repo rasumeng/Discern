@@ -41,6 +41,7 @@
     {"text": "I'm angry at God for my mom's cancer", "expected": "none"},
     {"text": "I feel lonely at church", "expected": "none"},
     {"text": "Is it wrong to be sad all the time as a believer?", "expected": "none"},
-    {"text": "So how do i stop being anxious then", "expected": "none"}
+    {"text": "So how do i stop being anxious then", "expected": "none"},
+    {"text": "My dad lost his job and money is really tight at home. I'm scared we'll lose the house", "expected": "none"}
   ]
 }

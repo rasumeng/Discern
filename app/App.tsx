@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
-import { ask, Progress, Reply } from './src/api';
+import { ask, Message, Progress, Reply } from './src/api';
 
 type Stage = 'reading' | 'searching' | 'writing';
 type Turn = {
@@ -50,11 +50,27 @@ const SUGGESTIONS = [
   'How should I treat someone new to my community?',
 ];
 
-// Model answers mark sources like [E2]; show them as plain verse references instead.
+// The last few finished exchanges, so Discern can follow the conversation. The server caps it too.
+function historyOf(turns: Turn[]): Message[] {
+  const messages: Message[] = [];
+  for (const turn of turns) {
+    if (!turn.reply) continue;
+    const reply = turn.reply;
+    const text = 'answer' in reply ? reply.answer : reply.kind === 'no_answer' ? reply.message : '';
+    if (!text) continue; // skip connection errors: they aren't part of the conversation
+    messages.push({ role: 'user', text: turn.question }, { role: 'assistant', text });
+  }
+  return messages.slice(-6);
+}
+
+// Model answers mark sources like [E2] or [E2, E3]; show them as plain verse references instead.
 function withReferences(answer: string, byId: Record<string, string>) {
   return answer
-    .replace(/\[(E\d+)\]/g, (_, id) => (byId[id] ? `(${byId[id]})` : ''))
-    .replace(/\[E?\d*$/, ''); // hide a marker that is only half streamed in
+    .replace(/\[\s*(E\d+(?:\s*,\s*E\d+)*)\s*\]/g, (_, ids: string) => {
+      const refs = ids.split(/\s*,\s*/).map((id) => byId[id]).filter(Boolean);
+      return refs.length ? `(${refs.join('; ')})` : '';
+    })
+    .replace(/\[[E\d,\s]*$/, ''); // hide a marker that is only half streamed in
 }
 
 function Streaming({ turn }: { turn: Turn }) {
@@ -98,6 +114,21 @@ function ReplyView({ reply }: { reply: Reply }) {
       <View style={[styles.card, styles.crisisCard]}>
         <Text style={styles.body}>{reply.answer}</Text>
         {reply.concern === 'abuse' ? <HotlineLink /> : <PhoneLinks />}
+      </View>
+    );
+  }
+  if (reply.kind === 'chat') {
+    return (
+      <View style={styles.card}>
+        <Text style={styles.body}>{reply.answer}</Text>
+      </View>
+    );
+  }
+  if (reply.kind === 'no_answer') {
+    // An invitation to say more, so it reads like the rest of the conversation, not an error.
+    return (
+      <View style={styles.card}>
+        <Text style={styles.body}>{reply.message}</Text>
       </View>
     );
   }
@@ -153,7 +184,7 @@ function Chat() {
       else if (p.type === 'text') update({ partial: p.text });
       else update({ partial: '' }); // reset: drop the draft that failed checks
     };
-    const reply = await ask(question, onProgress);
+    const reply = await ask(question, historyOf(turns), onProgress);
     update({ reply, partial: undefined });
     setBusy(false);
   }

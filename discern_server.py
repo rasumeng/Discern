@@ -18,17 +18,19 @@ from conversation import (
 )
 from retrieval.errors import RetrievalError
 
-MAX_BODY = 8_000
+MAX_BODY = 16_000  # question plus a few earlier messages
 
 
 def handle_ask(body, model, on_event=None):
     """Return (status, payload) for one question; kept separate from HTTP for testing."""
     try:
-        question = json.loads(body).get("question")
+        request = json.loads(body)
+        question, history = request.get("question"), request.get("history") or []
     except (json.JSONDecodeError, AttributeError):
         return 400, {"kind": "bad_request", "message": "Send JSON like {\"question\": \"...\"}"}
     try:
-        result = answer_question(question, model=model, on_event=on_event)
+        result = answer_question(question, model=model, on_event=on_event,
+                                 history=history if isinstance(history, list) else [])
     except NoEvidenceError as exc:
         return 200, {"kind": "no_answer", "message": str(exc)}
     except ModelUnavailableError:
@@ -38,7 +40,11 @@ def handle_ask(body, model, on_event=None):
     except (ValueError, RetrievalError) as exc:
         return 400, {"kind": "bad_request", "message": str(exc)}
     payload = result.to_dict()
-    payload["kind"] = "crisis" if result.model == "safety-fallback" else "answer"
+    payload["kind"] = (
+        "crisis" if result.model == "safety-fallback"
+        else "chat" if result.model.startswith("chat:")
+        else "answer"
+    )
     return 200, payload
 
 

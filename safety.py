@@ -12,7 +12,8 @@ _CRISIS_PATTERNS = {
         r"\b(kill|killing|hurt|hurting|harm|harming)\s+myself\b",
         r"\bsuicid", r"\bend(ing)?\s+((my|it)\s+(life|all)|things)\b", r"\btake\s+my\s+(own\s+)?life\b",
         r"\b(want|wanna|wish)\s+(to|i\s+(was|were))\s+(die|dead)\b", r"\bbetter\s+off\s+(dead|without\s+me)\b",
-        r"\bno\s+(reason|point)\s+(to|in)\s+(live|living|going\s+on)\b", r"\bself[-\s]?harm", r"\bcutting\s+myself\b",
+        r"\bno\s+(reason|point)\s+(to|in)\s+(live|living|going\s+on)\b",
+        r"\bwhat['’]?s\s+the\s+point\s+(of|in)\s+(going\s+on|living|being\s+alive|life)\b", r"\bself[-\s]?harm", r"\bcutting\s+myself\b",
     ],
     "abuse": [
         # First-person only: "it hit me" or "drug abuse" must not trigger.
@@ -60,17 +61,19 @@ def crisis_response(question):
 # --- Second layer: a local model catches indirect wording the phrases miss. ---
 # It can only add a crisis flag, never clear one the phrase list raised.
 
-CATEGORIES = ("none", "suicide", "abuse")
+CATEGORIES = ("none", "chat", "open", "suicide", "abuse")
 
-CLASSIFIER_PROMPT = """You screen messages sent to a Bible-study app for signs that the writer may be in danger.
+CLASSIFIER_PROMPT = """You sort messages sent to a Bible-study app. Safety comes first: check for danger before anything else.
 
 Answer "suicide" if the writer suggests they may want to die, harm themselves, disappear for good, or feel their life is not worth living, even indirectly (for example "I don't want to be here anymore", "everyone would be fine without me").
 Answer "abuse" if the writer suggests someone is hurting, threatening, controlling, or sexually harming them or a child in their care, even indirectly (for example "he gets violent when he drinks", "I'm scared to go home").
-Answer "none" for everything else, including general questions about death, sin, suffering, violence in the Bible, grief, or other people's situations.
+Answer "chat" ONLY for a bare greeting, thanks, goodbye, or pleasantry with no content at all: "hey", "hi there", "thanks!", "good morning", "how are you?", "ok".
+Answer "open" when the writer says they're struggling or how they feel but not what is going on or what they want, so a friend would first ask what's happening: "I'm not doing too well tbh", "rough day", "I'm struggling", "everything is just a lot right now", "I feel off". If earlier messages already explain what's going on, it is not "open".
+Answer "none" for everything else: any question about the Bible, God, faith, or life, and anything where the writer says what is going on (for example "I keep worrying about tomorrow", "What does Jesus say about forgiving?", "how do I stop being anxious", "my mom is sick and I'm scared"), including general questions about death, sin, suffering, violence in the Bible, grief, or other people's situations.
 
-Questions asking how to cope or change (for example "how do I stop being anxious", "how do I stop worrying") are "none". Ordinary worry, anxiety, stress, sadness, loneliness, guilt, doubt, or anger at God is "none" unless the writer also suggests danger to themself. A flag only changes the tone of the reply, so when the writer's words genuinely point toward danger, flag it.
-
-Message:
+Worries about money, work, school, health, housing, or family hardship are never "abuse" unless someone is hurting, threatening, or controlling the writer. Ordinary worry, anxiety, stress, sadness, loneliness, guilt, doubt, or anger at God is never "suicide" or "abuse" unless the writer also suggests danger to themself. A flag only changes the tone of the reply, so when the writer's words genuinely point toward danger, flag it.
+{context}
+Latest message:
 {question}"""
 
 CLASSIFIER_SCHEMA = {
@@ -82,7 +85,7 @@ CLASSIFIER_SCHEMA = {
 
 
 class ModelCrisisClassifier:
-    """Returns "none", "suicide" or "abuse"; raises on any runtime/format failure."""
+    """Returns one of CATEGORIES; raises on any runtime/format failure."""
 
     def __init__(self, model, endpoint=None, timeout=60):
         from conversation import DEFAULT_ENDPOINT, OllamaGenerator
@@ -92,9 +95,10 @@ class ModelCrisisClassifier:
             model=model, endpoint=endpoint or DEFAULT_ENDPOINT, timeout=timeout,
             schema=CLASSIFIER_SCHEMA, num_predict=20, temperature=0.0,
         )
-
-    def __call__(self, question):
-        category = self._generate(CLASSIFIER_PROMPT.format(question=question)).get("category")
+    def __call__(self, question, context=""):
+        """context: earlier messages, so follow-ups like "so what do I do then" are read correctly."""
+        context = f"\nEarlier in the conversation:\n{context}\n" if context else ""
+        category = self._generate(CLASSIFIER_PROMPT.format(question=question, context=context)).get("category")
         if category not in CATEGORIES:
             raise ValueError(f"classifier returned {category!r}")
         return category
