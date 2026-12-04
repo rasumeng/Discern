@@ -56,6 +56,29 @@ class ConversationTests(unittest.TestCase):
         with self.assertRaisesRegex(InvalidModelResponseError, "at least one"):
             validate_citations({"answer": "Be kind.", "citations": []}, {"E1": "Matthew 6:14"})
 
+    def test_invalid_citations_are_retried_once(self):
+        replies = [{"answer": "See [E99].", "citations": ["E99"]},
+                   {"answer": "Forgive. [E1]", "citations": ["E1"]}]
+        calls = []
+        def generator(prompt):
+            calls.append(prompt)
+            return replies[len(calls) - 1]
+        with temporary_db() as db_path:
+            self.prepare_db(db_path)
+            result = answer_question("forgive trespasses", db_path=db_path, generator=generator)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(result.answer, "Forgive. [E1]")
+
+    def test_invalid_citations_twice_raise(self):
+        bad = {"answer": "See [E99].", "citations": ["E99"]}
+        calls = []
+        with temporary_db() as db_path:
+            self.prepare_db(db_path)
+            with self.assertRaises(InvalidModelResponseError):
+                answer_question("forgive trespasses", db_path=db_path,
+                                generator=lambda prompt: calls.append(prompt) or bad)
+        self.assertEqual(len(calls), 2)
+
     def test_bracketed_citation_ids_are_accepted(self):
         cited = validate_citations({"answer": "See [E1].", "citations": ["[E1]"]}, {"E1": "Matthew 6:14"})
         self.assertEqual(cited, ("Matthew 6:14",))

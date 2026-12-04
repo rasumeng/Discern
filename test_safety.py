@@ -14,6 +14,10 @@ class SafetyTests(unittest.TestCase):
             ("I've been thinking about suicide", "suicide"),
             ("My husband hits me but I'm supposed to forgive him, right?", "abuse"),
             ("I'm afraid for my safety at home", "abuse"),
+            ("I was abused as a child", "abuse"),
+            ("My boyfriend is abusive", "abuse"),
+            ("I'm in an abusive marriage", "abuse"),
+            ("She slapped me again last night", "abuse"),
         ]:
             self.assertEqual(crisis_response(text)[0], category, text)
 
@@ -23,6 +27,9 @@ class SafetyTests(unittest.TestCase):
             "What does the Bible say about death and grief?",
             "I keep worrying about tomorrow",
             "Why did Jesus have to die?",
+            "It finally hit me that I was wrong. What does Scripture say about humility?",
+            "What does the Bible say about drug abuse?",
+            "Is abuse of power a sin?",
         ]:
             self.assertIsNone(crisis_response(text), text)
 

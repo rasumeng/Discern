@@ -14,6 +14,7 @@ from array import array
 from operator import mul
 
 from database import DB_PATH
+from retrieval.errors import InvalidQueryError
 from retrieval.models import SearchResult
 from retrieval.repository import connection, resolve_translation
 from retrieval.search import _verse
@@ -246,7 +247,7 @@ def passage_search(question, limit=3, translation="WEBP", db_path=DB_PATH, model
     # Only strict all-words matches: the single-word fallback is too noisy to fuse with passages.
     try:
         lexical = search_scripture(question, limit=20, translation=translation, db_path=db_path)
-    except Exception:  # e.g. query with no searchable words
+    except InvalidQueryError:  # question has no searchable words
         lexical = []
     # Verse-level semantic hits reach more distinct places; credit the passages containing them.
     verse_hits = semantic_search(question, 20, translation, db_path, model, embed=lambda _: [query])

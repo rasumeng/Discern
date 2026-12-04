@@ -15,7 +15,13 @@ _CRISIS_PATTERNS = {
         r"\bno\s+(reason|point)\s+(to|in)\s+(live|living|going\s+on)\b", r"\bself[-\s]?harm", r"\bcutting\s+myself\b",
     ],
     "abuse": [
-        r"\b(hits|hit|beats|beat|chokes|choked|strangle\w*|kicks)\s+me\b", r"\babus(e|ed|es|ive|ing)\b",
+        # First-person only: "it hit me" or "drug abuse" must not trigger.
+        r"\b(he|she|they|husband|wife|partner|boyfriend|girlfriend|dad|father|mom|mother|parents?|boss)"
+        r"\s+(always\s+|still\s+|keeps\s+|sometimes\s+)?"
+        r"(hits|hit|hitting|beats|beat|chokes|choked|strangles?|strangled|kicks|kicked|slaps|slapped)\s+me\b",
+        r"\babus(es|ed|ing)\s+me\b", r"\bi\s*(am|['’]?m|was|have\s+been|['’]?ve\s+been)\s+(being\s+)?abused\b",
+        r"\bmy\s+\w+\s+(is|was)\s+(abusive|abusing)\b",
+        r"\babusive\s+(relationship|marriage|home|husband|wife|partner|boyfriend|girlfriend|parents?|father|mother)\b",
         r"\b(raped|rape|molest\w*|sexually\s+assault\w*)\b", r"\bafraid\s+(of|for)\s+my\s+(life|safety)\b",
         r"\b(threaten\w*)\s+to\s+(kill|hurt)\b",
     ],
