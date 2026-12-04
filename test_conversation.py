@@ -107,9 +107,16 @@ class ConversationTests(unittest.TestCase):
                 answer_question("xyzzyquux", db_path=db_path, generator=lambda prompt: called.append(prompt))
         self.assertEqual(called, [])
 
-    def test_response_references_must_match_citation_ids(self):
-        with self.assertRaisesRegex(InvalidModelResponseError, "citation markers"):
-            validate_citations({"answer": "See [E2].", "citations": ["E1"]}, {"E1": "Matthew 6:14"})
+    def test_inline_markers_win_over_listed_ids(self):
+        evidence = {"E1": "Matthew 6:14", "E2": "Mark 11:25", "E3": "Luke 6:37"}
+        # Model dumped every ID in the list but only relied on E2 in the text.
+        cited = validate_citations({"answer": "See [E2].", "citations": ["E1", "E2", "E3"]}, evidence)
+        self.assertEqual(cited, ("Mark 11:25",))
+
+    def test_invented_ids_are_dropped_and_garbled_ids_cleaned(self):
+        evidence = {"E1": "Matthew 6:14", "E15": "Luke 6:37"}
+        cited = validate_citations({"answer": "No markers.", "citations": ["[E99]", 'E15"', "E1"]}, evidence)
+        self.assertEqual(cited, ("Luke 6:37", "Matthew 6:14"))
 
     def test_natural_language_question_retrieves_related_passage(self):
         with temporary_db() as db_path:

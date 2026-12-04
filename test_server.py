@@ -19,7 +19,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual((status, payload["kind"], payload["answer"]), (200, "answer", "a [E1]"))
 
     def test_crisis_is_labelled(self):
-        result = ConversationAnswer(question="q", answer="help", citations=(), model="safety:suicide")
+        result = ConversationAnswer(question="q", answer="help", citations=(), model="safety-fallback", concern="suicide")
         self.assertEqual(self.ask(b'{"question": "q"}', return_value=result)[1]["kind"], "crisis")
 
     def test_errors_map_to_kinds(self):

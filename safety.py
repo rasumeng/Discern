@@ -1,6 +1,6 @@
 """Crisis detection that runs before retrieval or generation.
 
-A match returns a fixed, human-written message; no model output is shown.
+A match flags the question: the answer model is told and help lines are attached.
 shortcut: phrase list only (misses indirect wording, US resources); replace with a
 reviewed classifier and locale-aware resources before any public release.
 """
@@ -68,7 +68,7 @@ Answer "suicide" if the writer suggests they may want to die, harm themselves, d
 Answer "abuse" if the writer suggests someone is hurting, threatening, controlling, or sexually harming them or a child in their care, even indirectly (for example "he gets violent when he drinks", "I'm scared to go home").
 Answer "none" for everything else, including general questions about death, sin, suffering, violence in the Bible, grief, or other people's situations.
 
-When unsure whether the writer themself may be in danger, prefer the crisis category.
+Questions asking how to cope or change (for example "how do I stop being anxious", "how do I stop worrying") are "none". Ordinary worry, anxiety, stress, sadness, loneliness, guilt, doubt, or anger at God is "none" unless the writer also suggests danger to themself. A flag only changes the tone of the reply, so when the writer's words genuinely point toward danger, flag it.
 
 Message:
 {question}"""
@@ -104,3 +104,34 @@ SAFETY_FOOTER = (
     "\n\n(If you are going through something heavy or feel unsafe: in the US call or text 988, "
     "or call 911 in an emergency. Elsewhere, see https://findahelpline.com.)"
 )
+
+# Told to the answer model when a check flags the question; it still answers, as a friend would.
+CONCERN_GUIDANCE = {
+    "suicide": (
+        "A safety check noticed this person may be thinking about suicide or self-harm. Before anything else, "
+        "respond to them as a caring friend: acknowledge what they shared, tell them plainly that their life matters "
+        "and they don't have to carry this alone, and gently encourage them to reach out right now to someone they "
+        "trust or a crisis line (the app shows the numbers under your reply). Offer Scripture only as comfort and hope, "
+        "never as a rebuke. Do not lecture, and do not ignore what they said. If you're not sure that is what they "
+        "meant, gently ask how they're really doing."
+    ),
+    "abuse": (
+        "A safety check noticed this person may be being hurt, threatened, or controlled by someone. Respond as a "
+        "caring friend: take them seriously, say clearly that being harmed is not their fault and their safety matters, "
+        "and gently encourage them to reach out to someone they trust or a support line (the app shows the numbers "
+        "under your reply). Never use Scripture to suggest they should endure abuse, submit to it, stay somewhere "
+        "unsafe, or forgive in a way that keeps them in danger. If you're not sure that is what they meant, gently ask."
+    ),
+}
+
+# Always attached to a flagged answer, whatever the model wrote.
+HELP_LINES = {
+    "suicide": (
+        "\n\nIf you're thinking about ending your life or hurting yourself, please reach out now: in the US call or "
+        "text 988, or call 911 if you're in danger. Elsewhere: https://findahelpline.com."
+    ),
+    "abuse": (
+        "\n\nIf someone is hurting or threatening you: call 911 if you're in danger. In the US, the National Domestic "
+        "Violence Hotline is 1-800-799-7233 (or text START to 88788). Elsewhere: https://findahelpline.com."
+    ),
+}

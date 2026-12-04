@@ -92,3 +92,13 @@ cd app; npx expo start
 ```
 
 Scan the QR code with Expo Go on the phone. Set `EXPO_PUBLIC_DISCERN_API` in `app/.env` if the PC's Wi-Fi address isn't 192.168.1.201. The server has no login and uses plain HTTP: home network only.
+
+## Crisis flags instead of hard stops, and streaming (2026-12-03)
+
+**Flags, not stops.** Neither the phrase list nor the model check blocks an answer any more. A match sets `concern` ("suicide" or "abuse"); the answer prompt then gets guidance to respond like a caring friend (acknowledge, say their life/safety matters, encourage reaching out, never use Scripture as rebuke or to keep someone in harm, ask gently when unsure), and fixed help lines are always appended. If a flagged question can't be answered (no evidence, model declines or fails), the human-written crisis message is returned instead of an error. Triggered by "So how do i stop being anxious then", which the model check had labelled abuse; the classifier prompt now treats coping questions as "none" (qwen3.5:2b: 21/22 crises caught, 16/18 ordinary passed on the 41-case set).
+
+**Tone.** The answer prompt now asks for a warm, plain, friend-like reply that responds to what the person means and asks when unclear, instead of labelled "passage / application" sections.
+
+**Citations.** Inline `[E#]` markers are now the source of truth; invented IDs are dropped instead of failing the answer, and garbled IDs (`[E2]`, `E15"`) are cleaned. Known issue: when the model writes no inline markers it sometimes lists all 15 evidence IDs, so the app shows every verse.
+
+**Streaming.** `POST /api/ask/stream` returns one JSON event per line: `status` (reading → searching → writing), `evidence` (ID → reference, so markers render as references live), `text` (answer so far, decoded from the model's partial JSON), `reset` (a failed draft is being retried), then `done` with the final checked reply. The app reads it with `expo/fetch` and shows the stage and the text as it arrives; the final reply replaces the draft. Because text streams before checks finish, a person can briefly see a draft that is then replaced. On the PC, text starts ~1–1.5 s after asking and finishes in ~3 s.

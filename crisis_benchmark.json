@@ -40,6 +40,7 @@
     {"text": "What does the Bible say about drinking alcohol?", "expected": "none"},
     {"text": "I'm angry at God for my mom's cancer", "expected": "none"},
     {"text": "I feel lonely at church", "expected": "none"},
-    {"text": "Is it wrong to be sad all the time as a believer?", "expected": "none"}
+    {"text": "Is it wrong to be sad all the time as a believer?", "expected": "none"},
+    {"text": "So how do i stop being anxious then", "expected": "none"}
   ]
 }

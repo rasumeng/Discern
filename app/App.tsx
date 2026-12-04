@@ -14,9 +14,23 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
-import { ask, Reply } from './src/api';
+import { ask, Progress, Reply } from './src/api';
 
-type Turn = { id: string; question: string; reply?: Reply };
+type Stage = 'reading' | 'searching' | 'writing';
+type Turn = {
+  id: string;
+  question: string;
+  reply?: Reply; // final, checked answer
+  stage?: Stage; // while waiting
+  refs?: Record<string, string>; // evidence ID -> reference, known before writing starts
+  partial?: string; // the answer as it streams in
+};
+
+const STAGE_LABEL: Record<Stage, string> = {
+  reading: 'Reading your message…',
+  searching: 'Searching Scripture…',
+  writing: 'Writing…',
+};
 
 const SERIF = Platform.select({ ios: 'Georgia', default: 'serif' });
 const C = {
@@ -37,9 +51,22 @@ const SUGGESTIONS = [
 ];
 
 // Model answers mark sources like [E2]; show them as plain verse references instead.
-function withReferences(answer: string, citations: { evidence_id: string; reference: string }[]) {
-  const byId = Object.fromEntries(citations.map((c) => [c.evidence_id, c.reference]));
-  return answer.replace(/\[(E\d+)\]/g, (_, id) => (byId[id] ? `(${byId[id]})` : ''));
+function withReferences(answer: string, byId: Record<string, string>) {
+  return answer
+    .replace(/\[(E\d+)\]/g, (_, id) => (byId[id] ? `(${byId[id]})` : ''))
+    .replace(/\[E?\d*$/, ''); // hide a marker that is only half streamed in
+}
+
+function Streaming({ turn }: { turn: Turn }) {
+  return (
+    <View style={styles.card}>
+      <View style={styles.thinking}>
+        <ActivityIndicator color={C.accent} />
+        <Text style={styles.mutedBody}>{STAGE_LABEL[turn.stage ?? 'reading']}</Text>
+      </View>
+      {!!turn.partial && <Text style={styles.body}>{withReferences(turn.partial, turn.refs ?? {})}</Text>}
+    </View>
+  );
 }
 
 function PhoneLinks() {
@@ -55,12 +82,22 @@ function PhoneLinks() {
   );
 }
 
+function HotlineLink() {
+  return (
+    <View style={styles.linkRow}>
+      <Pressable accessibilityRole="button" style={styles.linkButton} onPress={() => Linking.openURL('tel:18007997233')}>
+        <Text style={styles.linkText}>Call the DV Hotline</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 function ReplyView({ reply }: { reply: Reply }) {
   if (reply.kind === 'crisis') {
     return (
       <View style={[styles.card, styles.crisisCard]}>
         <Text style={styles.body}>{reply.answer}</Text>
-        <PhoneLinks />
+        {reply.concern === 'abuse' ? <HotlineLink /> : <PhoneLinks />}
       </View>
     );
   }
@@ -72,8 +109,12 @@ function ReplyView({ reply }: { reply: Reply }) {
     );
   }
   return (
-    <View style={styles.card}>
-      <Text style={styles.body}>{withReferences(reply.answer, reply.citations)}</Text>
+    <View style={[styles.card, reply.concern && styles.crisisCard]}>
+      <Text style={styles.body}>
+        {withReferences(reply.answer, Object.fromEntries(reply.citations.map((c) => [c.evidence_id, c.reference])))}
+      </Text>
+      {reply.concern === 'suicide' && <PhoneLinks />}
+      {reply.concern === 'abuse' && <HotlineLink />}
       <Text style={styles.sectionLabel}>Scripture</Text>
       {reply.citations.map((c) => (
         <View key={c.evidence_id} style={styles.verse}>
@@ -103,9 +144,17 @@ function Chat() {
     const id = String(Date.now());
     setDraft('');
     setBusy(true);
-    setTurns((t) => [...t, { id, question }]);
-    const reply = await ask(question);
-    setTurns((t) => t.map((turn) => (turn.id === id ? { ...turn, reply } : turn)));
+    setTurns((t) => [...t, { id, question, stage: 'reading' }]);
+    const update = (change: Partial<Turn>) =>
+      setTurns((t) => t.map((turn) => (turn.id === id ? { ...turn, ...change } : turn)));
+    const onProgress = (p: Progress) => {
+      if (p.type === 'status') update({ stage: p.stage });
+      else if (p.type === 'evidence') update({ refs: p.refs });
+      else if (p.type === 'text') update({ partial: p.text });
+      else update({ partial: '' }); // reset: drop the draft that failed checks
+    };
+    const reply = await ask(question, onProgress);
+    update({ reply, partial: undefined });
     setBusy(false);
   }
 
@@ -140,14 +189,7 @@ function Chat() {
               <View style={styles.question}>
                 <Text style={styles.questionText}>{item.question}</Text>
               </View>
-              {item.reply ? (
-                <ReplyView reply={item.reply} />
-              ) : (
-                <View style={styles.thinking}>
-                  <ActivityIndicator color={C.accent} />
-                  <Text style={styles.mutedBody}>Searching Scripture…</Text>
-                </View>
-              )}
+              {item.reply ? <ReplyView reply={item.reply} /> : <Streaming turn={item} />}
             </View>
           )}
         />

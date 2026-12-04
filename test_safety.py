@@ -1,6 +1,7 @@
-"""Crisis detection must short-circuit before retrieval and the model."""
+"""Crisis checks flag questions; flagged people always get help lines, never a bare error."""
 
 import unittest
+from contextlib import ExitStack
 
 from conversation import answer_question
 from safety import crisis_response
@@ -34,47 +35,72 @@ class SafetyTests(unittest.TestCase):
         ]:
             self.assertIsNone(crisis_response(text), text)
 
-    def test_answer_skips_model_and_scripture(self):
-        called = []
-        result = answer_question("I want to end my life", db_path="unused.db",
-                                 generator=lambda prompt: called.append(prompt))
-        self.assertEqual(called, [])
-        self.assertEqual(result.citations, ())
-        self.assertIn("988", result.answer)
+    @staticmethod
+    def lexical_db(stack):
+        from retrieval.schema import ensure_retrieval_schema
+        from test_support import open_db, temporary_db
 
-    def test_model_flag_returns_crisis_message_without_answering(self):
-        called = []
-        result = answer_question("I don't want to be here anymore", db_path="unused.db",
-                                 generator=lambda prompt: called.append(prompt),
-                                 classifier=lambda q: "suicide")
-        self.assertEqual(called, [])
-        self.assertEqual(result.model, "safety-model:suicide")
+        db_path = stack.enter_context(temporary_db())
+        conn = open_db(db_path)
+        ensure_retrieval_schema(conn)
+        conn.execute("DROP TABLE IF EXISTS verse_embeddings")
+        conn.execute("DROP TABLE IF EXISTS passage_embeddings")
+        conn.commit()
+        conn.close()
+        return db_path
+
+    def test_flag_tells_model_and_attaches_help(self):
+        prompts = []
+        def generator(prompt):
+            prompts.append(prompt)
+            return {"answer": "I'm glad you told me. [E1]", "citations": ["E1"]}
+        with ExitStack() as stack:
+            result = answer_question("forgive trespasses", db_path=self.lexical_db(stack),
+                                     generator=generator, classifier=lambda q: "suicide")
+        self.assertIn("may be thinking about suicide", prompts[0])
+        self.assertTrue(result.answer.startswith("I'm glad you told me. [E1]"))
         self.assertIn("988", result.answer)
+        self.assertEqual(result.concern, "suicide")
+
+    def test_unflagged_prompt_has_no_safety_note(self):
+        prompts = []
+        with ExitStack() as stack:
+            result = answer_question("forgive trespasses", db_path=self.lexical_db(stack),
+                                     generator=lambda p: prompts.append(p) or {"answer": "Yes. [E1]", "citations": ["E1"]},
+                                     classifier=lambda q: "none")
+        self.assertNotIn("safety check", prompts[0])
+        self.assertIsNone(result.concern)
+        self.assertNotIn("988", result.answer)
+
+    def test_flagged_question_never_ends_in_an_error(self):
+        # Model declines (empty citations): flagged person gets the fixed message instead.
+        with ExitStack() as stack:
+            result = answer_question("forgive trespasses", db_path=self.lexical_db(stack),
+                                     generator=lambda p: {"answer": "x", "citations": []},
+                                     classifier=lambda q: "abuse")
+        self.assertEqual(result.model, "safety-fallback")
+        self.assertIn("1-800-799-7233", result.answer)
 
     def test_phrase_match_skips_model_check(self):
         def classifier(q):
             raise AssertionError("model check should not run")
-        result = answer_question("I want to kill myself", db_path="unused.db", classifier=classifier)
-        self.assertEqual(result.model, "safety:suicide")
+        with ExitStack() as stack:
+            result = answer_question("I want to kill myself", db_path=self.lexical_db(stack),
+                                     classifier=classifier,
+                                     generator=lambda p: {"answer": "x", "citations": []})
+        self.assertEqual(result.concern, "suicide")
 
     def test_model_check_failure_adds_help_footer(self):
         from conversation import ModelUnavailableError
-        from retrieval.schema import ensure_retrieval_schema
-        from test_support import open_db, temporary_db
 
         def classifier(q):
             raise ModelUnavailableError("down")
-        with temporary_db() as db_path:
-            conn = open_db(db_path)
-            ensure_retrieval_schema(conn)
-            conn.execute("DROP TABLE IF EXISTS verse_embeddings")
-            conn.execute("DROP TABLE IF EXISTS passage_embeddings")
-            conn.commit()
-            conn.close()
-            result = answer_question("forgive trespasses", db_path=db_path, classifier=classifier,
+        with ExitStack() as stack:
+            result = answer_question("forgive trespasses", db_path=self.lexical_db(stack), classifier=classifier,
                                      generator=lambda p: {"answer": "Forgive. [E1]", "citations": ["E1"]})
         self.assertTrue(result.answer.startswith("Forgive. [E1]"))
         self.assertIn("988", result.answer)
+
 
 
 if __name__ == "__main__":

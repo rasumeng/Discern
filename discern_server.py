@@ -21,14 +21,14 @@ from retrieval.errors import RetrievalError
 MAX_BODY = 8_000
 
 
-def handle_ask(body, model):
+def handle_ask(body, model, on_event=None):
     """Return (status, payload) for one question; kept separate from HTTP for testing."""
     try:
         question = json.loads(body).get("question")
     except (json.JSONDecodeError, AttributeError):
         return 400, {"kind": "bad_request", "message": "Send JSON like {\"question\": \"...\"}"}
     try:
-        result = answer_question(question, model=model)
+        result = answer_question(question, model=model, on_event=on_event)
     except NoEvidenceError as exc:
         return 200, {"kind": "no_answer", "message": str(exc)}
     except ModelUnavailableError:
@@ -38,7 +38,7 @@ def handle_ask(body, model):
     except (ValueError, RetrievalError) as exc:
         return 400, {"kind": "bad_request", "message": str(exc)}
     payload = result.to_dict()
-    payload["kind"] = "crisis" if result.model.startswith("safety") else "answer"
+    payload["kind"] = "crisis" if result.model == "safety-fallback" else "answer"
     return 200, payload
 
 
@@ -58,13 +58,30 @@ def make_handler(model):
             self._send(404, {"kind": "not_found", "message": "Unknown path"})
 
         def do_POST(self):
-            if self.path != "/api/ask":
+            if self.path not in ("/api/ask", "/api/ask/stream"):
                 return self._send(404, {"kind": "not_found", "message": "Unknown path"})
             length = int(self.headers.get("Content-Length") or 0)
             if length <= 0 or length > MAX_BODY:
                 return self._send(413 if length > MAX_BODY else 400,
                                   {"kind": "bad_request", "message": "Question is missing or too long"})
-            self._send(*handle_ask(self.rfile.read(length), model))
+            body = self.rfile.read(length)
+            if self.path == "/api/ask":
+                return self._send(*handle_ask(body, model))
+            # Stream: one JSON event per line, ending with {"type": "done", ...final reply}.
+            # HTTP/1.0 with no Content-Length, so closing the connection ends the stream.
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.end_headers()
+
+            def write(event):
+                self.wfile.write(json.dumps(event, ensure_ascii=False).encode("utf-8") + b"\n")
+                self.wfile.flush()
+
+            try:
+                _, payload = handle_ask(body, model, on_event=write)
+                write({"type": "done", **payload})
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # phone left mid-answer
 
     return Handler
 

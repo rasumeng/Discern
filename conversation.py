@@ -16,7 +16,14 @@ from dataclasses import dataclass
 
 from database import DB_PATH
 from retrieval import get_passage_context, search_scripture
-from safety import _MESSAGES as CRISIS_MESSAGES, SAFETY_FOOTER, ModelCrisisClassifier, crisis_response
+from safety import (
+    _MESSAGES as CRISIS_MESSAGES,
+    CONCERN_GUIDANCE,
+    HELP_LINES,
+    SAFETY_FOOTER,
+    ModelCrisisClassifier,
+    crisis_response,
+)
 from semantic import passage_reference
 
 DEFAULT_MODEL = "qwen2.5:0.5b"
@@ -66,6 +73,7 @@ class ConversationAnswer:
     citations: tuple[Citation, ...]
     model: str
     context: tuple[str, ...] = ()  # passages containing the cited verses
+    concern: str | None = None  # "suicide" or "abuse" when a safety check flagged the question
 
     def to_dict(self):
         return {
@@ -74,6 +82,7 @@ class ConversationAnswer:
             "citations": [citation.to_dict() for citation in self.citations],
             "model": self.model,
             "context": list(self.context),
+            "concern": self.concern,
             "semantic_grounding_verified": False,
             "verification_note": "Citation IDs are validated against retrieved verses; whether each claim is supported is not automatically verified.",
         }
@@ -109,10 +118,11 @@ class OllamaGenerator:
         self.schema = schema
         self.options = {"temperature": temperature, "num_ctx": 4096, "num_predict": num_predict}
 
-    def __call__(self, prompt):
+    def __call__(self, prompt, on_text=None):
+        """Return the parsed JSON reply. on_text(raw_so_far) is called as tokens stream in."""
         payload = {
             "model": self.model,
-            "stream": False,
+            "stream": on_text is not None,
             "think": False,
             "format": self.schema,
             "messages": [
@@ -129,7 +139,16 @@ class OllamaGenerator:
         )
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                body = json.loads(response.read().decode("utf-8"))
+                if on_text is None:
+                    body = json.loads(response.read().decode("utf-8"))
+                else:
+                    # Ollama streams one JSON object per line, each holding the next piece of text.
+                    content = ""
+                    for line in response:
+                        if line.strip():
+                            content += json.loads(line)["message"]["content"]
+                            on_text(content)
+                    body = {"message": {"content": content}}
         except (OSError, urllib.error.URLError, TimeoutError) as exc:
             raise ModelUnavailableError(
                 f"Could not reach local Ollama at {self.endpoint}: {exc}"
@@ -145,7 +164,35 @@ class OllamaGenerator:
             ) from exc
 
 
-def build_prompt(question, evidence):
+_ANSWER_START = re.compile(r'"answer"\s*:\s*"')
+
+
+def partial_answer(raw):
+    """Decode the "answer" string from a JSON reply that is still streaming in."""
+    match = _ANSWER_START.search(raw)
+    if not match:
+        return ""
+    text, i = [], match.end()
+    while i < len(raw):
+        char = raw[i]
+        if char == '"':
+            break
+        if char == "\\":
+            escape = raw[i:i + 6] if raw[i + 1:i + 2] == "u" else raw[i:i + 2]
+            if len(escape) < (6 if raw[i + 1:i + 2] == "u" else 2):
+                break  # escape cut off mid-stream; wait for the rest
+            try:
+                text.append(json.loads(f'"{escape}"'))
+            except json.JSONDecodeError:
+                text.append(escape)
+            i += len(escape)
+            continue
+        text.append(char)
+        i += 1
+    return "".join(text)
+
+
+def build_prompt(question, evidence, concern=None):
     """Build the bounded evidence prompt.
 
     evidence is (id, reference, text) tuples, or (passage_reference, [those tuples])
@@ -157,10 +204,12 @@ def build_prompt(question, evidence):
         + "\n".join(f"[{evidence_id}] {reference}: {text}" for evidence_id, reference, text in items)
         for heading, items in groups
     )
-    return f"""You are Discern, a thoughtful Bible-study companion. Be empathetic and concise.
-Use only the Scripture evidence below for biblical claims. Read each verse within its passage and never use a verse to mean something its surrounding verses do not support. Do not invent Bible references, quotations, or evidence IDs. Cite claims inline with the supplied IDs exactly like [E1]. Your citations array must contain exactly the IDs used inline.
+    safety_note = f"\nIMPORTANT: {CONCERN_GUIDANCE[concern]}\n" if concern else ""
+    return f"""You are Discern, a Bible-study companion. Talk like a caring, wise friend, not a chatbot: respond to what the person actually means, in plain, warm language, and keep it short. Don't seize on a single word. If what they mean is unclear, respond to what is clear and gently ask what they mean instead of assuming.
+{safety_note}
+Use only the Scripture evidence below for biblical claims. Read each verse within its passage and never use a verse to mean something its surrounding verses do not support. Do not invent Bible references, quotations, or evidence IDs. Cite only the few verses you actually rely on, inline right after the sentence they support, exactly like [E1]. Put those same IDs in the citations array.
 
-Explain separately, using brief labels, (1) what the cited passage says, (2) what interpretation or application you are suggesting. Do not present one disputed Christian interpretation as universal; acknowledge meaningful disagreement where relevant. Do not claim spiritual authority or replace the user's judgment. If the passages do not address the question (for example it asks about predictions, facts outside Scripture, another person's private thoughts, or is too vague to understand), return an empty citations array instead of answering.
+Make it clear which parts are what a passage says and which are your own suggested application. Do not present one disputed Christian interpretation as universal; acknowledge meaningful disagreement where relevant. Do not claim spiritual authority or replace the person's judgment. If the passages do not address the question (for example it asks about predictions, facts outside Scripture, another person's private thoughts, or is too vague to understand), return an empty citations array instead of answering.
 
 Return a JSON object with string field "answer" and array-of-string field "citations". Cite only the evidence IDs below.
 
@@ -179,21 +228,17 @@ def validate_citations(response, evidence_by_id):
     citation_ids = response.get("citations")
     if not isinstance(answer, str) or not answer.strip():
         raise InvalidModelResponseError("Model response has no answer text")
-    if not isinstance(citation_ids, list) or not citation_ids:
+    markers = _CITATION_MARKER.findall(answer)
+    if not markers and (not isinstance(citation_ids, list) or not citation_ids):
         raise InvalidModelResponseError("Model must cite at least one evidence ID")
-    # Small models often echo the inline form "[E2]" in the array; accept it.
-    citation_ids = [item.strip().strip("[]") if isinstance(item, str) else item for item in citation_ids]
-    if any(not isinstance(item, str) or item not in evidence_by_id for item in citation_ids):
+    # Inline markers show which verse backs which sentence, so they win over the list.
+    # Small models garble the list ("[E2]", 'E15"'), so clean it when it's all we have.
+    candidates = markers or [str(item).strip(' []"\'') for item in citation_ids]
+    # Invented IDs are dropped, not fatal: every verse shown still comes from the database.
+    valid = [item for item in dict.fromkeys(candidates) if item in evidence_by_id]
+    if not valid:
         raise InvalidModelResponseError("Model cited unknown evidence ID")
-    if len(set(citation_ids)) != len(citation_ids):
-        raise InvalidModelResponseError("Model returned duplicate citation IDs")
-    markers = set(_CITATION_MARKER.findall(answer))
-    listed = set(citation_ids)
-    if markers and markers != listed:
-        raise InvalidModelResponseError(
-            f"Answer citation markers {sorted(markers)} must match citation IDs {sorted(listed)}"
-        )
-    return tuple(evidence_by_id[item] for item in citation_ids)
+    return tuple(evidence_by_id[item] for item in valid)
 
 
 def _question_terms(question):
@@ -278,28 +323,53 @@ def answer_question(
     limit=MAX_SEARCH_RESULTS,
     generator=None,
     classifier=None,
+    on_event=None,
 ):
-    """Screen for crisis, retrieve evidence, ask a local model, then validate citation IDs."""
+    """Screen for crisis, retrieve evidence, ask a local model, then validate citation IDs.
+
+    on_event(dict) receives progress for streaming UIs: {"type": "status", "stage": ...},
+    {"type": "evidence", "refs": {id: reference}}, {"type": "text", "text": answer_so_far},
+    {"type": "reset"} when a garbled draft is retried. The return value is the final word.
+    """
+    emit = on_event or (lambda event: None)
     if not isinstance(question, str) or not question.strip():
         raise ValueError("question must be a non-empty string")
     if len(question) > MAX_QUESTION_LENGTH:
         raise ValueError(f"question must be at most {MAX_QUESTION_LENGTH} characters")
 
+    # Either check only raises a flag; the answer model is told, and help lines are attached.
+    concern, footer = None, ""
+    emit({"type": "status", "stage": "reading"})
     crisis = crisis_response(question)
     if crisis:
-        return ConversationAnswer(question=question.strip(), answer=crisis[1], citations=(),
-                                  model="safety:" + crisis[0])
-    classify = classifier or ModelCrisisClassifier(
-        model, endpoint=os.environ.get("DISCERN_OLLAMA_ENDPOINT", DEFAULT_ENDPOINT))
-    footer = ""
-    try:
-        category = classify(question.strip())
-    except Exception:  # model down or garbled: fail toward safety, not silence
-        category, footer = None, SAFETY_FOOTER
-    if category in CRISIS_MESSAGES:
-        return ConversationAnswer(question=question.strip(), answer=CRISIS_MESSAGES[category],
-                                  citations=(), model="safety-model:" + category)
+        concern = crisis[0]
+    else:
+        classify = classifier or ModelCrisisClassifier(
+            model, endpoint=os.environ.get("DISCERN_OLLAMA_ENDPOINT", DEFAULT_ENDPOINT))
+        try:
+            category = classify(question.strip())
+            concern = category if category in CRISIS_MESSAGES else None
+        except Exception:  # model down or garbled: fail toward safety, not silence
+            footer = SAFETY_FOOTER
 
+    try:
+        result = _answer(question.strip(), concern, db_path=db_path, model=model,
+                         translation=translation, limit=limit, generator=generator, emit=emit,
+                         stream=on_event is not None)
+    except ConversationError:
+        if not concern:
+            raise
+        # Never leave a flagged person with an error: fall back to the human-written message.
+        return ConversationAnswer(question=question.strip(), answer=CRISIS_MESSAGES[concern],
+                                  citations=(), model="safety-fallback", concern=concern)
+    answer = result.answer + (HELP_LINES[concern] if concern else footer)
+    return ConversationAnswer(question=result.question, answer=answer, citations=result.citations,
+                              context=result.context, model=result.model, concern=concern)
+
+
+def _answer(question, concern, *, db_path, model, translation, limit, generator, emit, stream):
+    """Retrieve passages, generate, and validate citations."""
+    emit({"type": "status", "stage": "searching"})
     passages = _retrieve_passages(question, limit=limit, translation=translation, db_path=db_path)
     if not passages:
         raise NoEvidenceError("No matching Scripture was found; no answer was generated.")
@@ -334,10 +404,25 @@ def answer_question(
         model=model,
         endpoint=os.environ.get("DISCERN_OLLAMA_ENDPOINT", DEFAULT_ENDPOINT),
     )
-    prompt = build_prompt(question.strip(), prompt_evidence)
+    prompt = build_prompt(question, prompt_evidence, concern=concern)
+    emit({"type": "evidence", "refs": {eid: c.reference for eid, c in evidence_by_id.items()}})
+    emit({"type": "status", "stage": "writing"})
+    shown = [""]
+
+    def on_text(raw):
+        text = partial_answer(raw)
+        if text != shown[0]:
+            shown[0] = text
+            emit({"type": "text", "text": text})
+
     for attempt in range(2):  # small models occasionally garble citations; retry once
-        response = generate(prompt)
-        if isinstance(response, dict) and response.get("citations") == []:
+        if attempt:
+            emit({"type": "reset"})
+            shown[0] = ""
+        # Only stream when someone is listening; injected test generators take just the prompt.
+        response = generate(prompt, on_text=on_text) if stream else generate(prompt)
+        if isinstance(response, dict) and response.get("citations") == [] \
+                and not _CITATION_MARKER.findall(str(response.get("answer", ""))):
             # Model declined; never show its uncited text.
             raise NoEvidenceError("The Scripture passages found don't address this question; no answer was generated.")
         try:
@@ -347,8 +432,8 @@ def answer_question(
             if attempt:
                 raise
     return ConversationAnswer(
-        question=question.strip(),
-        answer=response["answer"].strip() + footer,
+        question=question,
+        answer=response["answer"].strip(),
         citations=citations,
         context=tuple(dict.fromkeys(passage_of[c.evidence_id] for c in citations)),
         model=model if generator is None else getattr(generator, "model", "injected"),
