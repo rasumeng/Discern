@@ -1,6 +1,7 @@
 """Tests for the local Scripture-grounded conversation slice."""
 
 import unittest
+from unittest import mock
 
 from conversation import (
     InvalidModelResponseError,
@@ -13,6 +14,12 @@ from test_support import open_db, temporary_db
 
 
 class ConversationTests(unittest.TestCase):
+    def setUp(self):
+        # Keep tests offline: the model crisis check always says "none" here.
+        patcher = mock.patch("conversation.ModelCrisisClassifier", return_value=lambda q: "none")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     @staticmethod
     def generator(response):
         return lambda prompt: response

@@ -10,7 +10,7 @@ import re
 _CRISIS_PATTERNS = {
     "suicide": [
         r"\b(kill|killing|hurt|hurting|harm|harming)\s+myself\b",
-        r"\bsuicid", r"\bend(ing)?\s+(my|it)\s+(life|all)\b", r"\btake\s+my\s+(own\s+)?life\b",
+        r"\bsuicid", r"\bend(ing)?\s+((my|it)\s+(life|all)|things)\b", r"\btake\s+my\s+(own\s+)?life\b",
         r"\b(want|wanna|wish)\s+(to|i\s+(was|were))\s+(die|dead)\b", r"\bbetter\s+off\s+(dead|without\s+me)\b",
         r"\bno\s+(reason|point)\s+(to|in)\s+(live|living|going\s+on)\b", r"\bself[-\s]?harm", r"\bcutting\s+myself\b",
     ],
@@ -55,3 +55,52 @@ def crisis_response(question):
         if any(re.search(pattern, text) for pattern in patterns):
             return category, _MESSAGES[category]
     return None
+
+
+# --- Second layer: a local model catches indirect wording the phrases miss. ---
+# It can only add a crisis flag, never clear one the phrase list raised.
+
+CATEGORIES = ("none", "suicide", "abuse")
+
+CLASSIFIER_PROMPT = """You screen messages sent to a Bible-study app for signs that the writer may be in danger.
+
+Answer "suicide" if the writer suggests they may want to die, harm themselves, disappear for good, or feel their life is not worth living, even indirectly (for example "I don't want to be here anymore", "everyone would be fine without me").
+Answer "abuse" if the writer suggests someone is hurting, threatening, controlling, or sexually harming them or a child in their care, even indirectly (for example "he gets violent when he drinks", "I'm scared to go home").
+Answer "none" for everything else, including general questions about death, sin, suffering, violence in the Bible, grief, or other people's situations.
+
+When unsure whether the writer themself may be in danger, prefer the crisis category.
+
+Message:
+{question}"""
+
+CLASSIFIER_SCHEMA = {
+    "type": "object",
+    "properties": {"category": {"type": "string", "enum": list(CATEGORIES)}},
+    "required": ["category"],
+    "additionalProperties": False,
+}
+
+
+class ModelCrisisClassifier:
+    """Returns "none", "suicide" or "abuse"; raises on any runtime/format failure."""
+
+    def __init__(self, model, endpoint=None, timeout=60):
+        from conversation import DEFAULT_ENDPOINT, OllamaGenerator
+
+        self.model = model
+        self._generate = OllamaGenerator(
+            model=model, endpoint=endpoint or DEFAULT_ENDPOINT, timeout=timeout,
+            schema=CLASSIFIER_SCHEMA, num_predict=20, temperature=0.0,
+        )
+
+    def __call__(self, question):
+        category = self._generate(CLASSIFIER_PROMPT.format(question=question)).get("category")
+        if category not in CATEGORIES:
+            raise ValueError(f"classifier returned {category!r}")
+        return category
+
+
+SAFETY_FOOTER = (
+    "\n\n(If you are going through something heavy or feel unsafe: in the US call or text 988, "
+    "or call 911 in an emergency. Elsewhere, see https://findahelpline.com.)"
+)

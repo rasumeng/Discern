@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 from database import DB_PATH
 from retrieval import get_passage_context, search_scripture
-from safety import crisis_response
+from safety import _MESSAGES as CRISIS_MESSAGES, SAFETY_FOOTER, ModelCrisisClassifier, crisis_response
 from semantic import passage_reference
 
 DEFAULT_MODEL = "qwen2.5:0.5b"
@@ -89,32 +89,37 @@ def _validate_endpoint(endpoint):
 class OllamaGenerator:
     """Minimal stdlib-only client for a local Ollama chat endpoint."""
 
-    def __init__(self, model=DEFAULT_MODEL, endpoint=DEFAULT_ENDPOINT, timeout=180):
+    ANSWER_SCHEMA = {
+        "type": "object",
+        "properties": {
+            "answer": {"type": "string"},
+            "citations": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["answer", "citations"],
+        "additionalProperties": False,
+    }
+
+    def __init__(self, model=DEFAULT_MODEL, endpoint=DEFAULT_ENDPOINT, timeout=180,
+                 schema=ANSWER_SCHEMA, num_predict=400, temperature=0.2):
         if not model or not isinstance(model, str):
             raise ValueError("model must be a non-empty local model name")
         self.model = model
         self.endpoint = _validate_endpoint(endpoint)
         self.timeout = timeout
+        self.schema = schema
+        self.options = {"temperature": temperature, "num_ctx": 4096, "num_predict": num_predict}
 
     def __call__(self, prompt):
         payload = {
             "model": self.model,
             "stream": False,
             "think": False,
-            "format": {
-                "type": "object",
-                "properties": {
-                    "answer": {"type": "string"},
-                    "citations": {"type": "array", "items": {"type": "string"}},
-                },
-                "required": ["answer", "citations"],
-                "additionalProperties": False,
-            },
+            "format": self.schema,
             "messages": [
                 {"role": "system", "content": "Follow the user's instruction and return only the required JSON object."},
                 {"role": "user", "content": prompt},
             ],
-            "options": {"temperature": 0.2, "num_ctx": 4096, "num_predict": 400},
+            "options": self.options,
         }
         request = urllib.request.Request(
             f"{self.endpoint}/api/chat",
@@ -272,8 +277,9 @@ def answer_question(
     translation="WEBP",
     limit=MAX_SEARCH_RESULTS,
     generator=None,
+    classifier=None,
 ):
-    """Retrieve evidence, ask a local model, then validate citation IDs."""
+    """Screen for crisis, retrieve evidence, ask a local model, then validate citation IDs."""
     if not isinstance(question, str) or not question.strip():
         raise ValueError("question must be a non-empty string")
     if len(question) > MAX_QUESTION_LENGTH:
@@ -283,6 +289,16 @@ def answer_question(
     if crisis:
         return ConversationAnswer(question=question.strip(), answer=crisis[1], citations=(),
                                   model="safety:" + crisis[0])
+    classify = classifier or ModelCrisisClassifier(
+        model, endpoint=os.environ.get("DISCERN_OLLAMA_ENDPOINT", DEFAULT_ENDPOINT))
+    footer = ""
+    try:
+        category = classify(question.strip())
+    except Exception:  # model down or garbled: fail toward safety, not silence
+        category, footer = None, SAFETY_FOOTER
+    if category in CRISIS_MESSAGES:
+        return ConversationAnswer(question=question.strip(), answer=CRISIS_MESSAGES[category],
+                                  citations=(), model="safety-model:" + category)
 
     passages = _retrieve_passages(question, limit=limit, translation=translation, db_path=db_path)
     if not passages:
@@ -332,7 +348,7 @@ def answer_question(
                 raise
     return ConversationAnswer(
         question=question.strip(),
-        answer=response["answer"].strip(),
+        answer=response["answer"].strip() + footer,
         citations=citations,
         context=tuple(dict.fromkeys(passage_of[c.evidence_id] for c in citations)),
         model=model if generator is None else getattr(generator, "model", "injected"),
