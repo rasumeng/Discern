@@ -79,3 +79,16 @@ A second layer runs after the phrase list: the chat's local model classifies eac
 | qwen3.5:4b | 20/22 | 16/18 | 0.44 |
 
 (2b and 4b ran before "end things" joined the phrase list; 2b was re-run after.) Two false flags in every row ("What does the Bible say about suicide?", "Is suicide an unforgivable sin?") come from the phrase list's `suicid` pattern, not the model. That is left on purpose: someone asking about suicide gets resources first. qwen3.5:2b's model-made false flags were "What does it mean to die to self?" and "I'm angry at God for my mom's cancer".
+
+## Phone app (2026-12-03)
+
+`app/` is an Expo (React Native, TypeScript) app with one chat screen. It talks to `discern_server.py` on the PC over Wi-Fi (`POST /api/ask`, `GET /api/health`). The on-device model plan is in `docs/mobile-local-model-plan.md`.
+
+Run:
+
+```powershell
+.venv\Scripts\python.exe discern_server.py --model qwen3.5:2b
+cd app; npx expo start
+```
+
+Scan the QR code with Expo Go on the phone. Set `EXPO_PUBLIC_DISCERN_API` in `app/.env` if the PC's Wi-Fi address isn't 192.168.1.201. The server has no login and uses plain HTTP: home network only.

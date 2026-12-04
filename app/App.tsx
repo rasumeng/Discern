@@ -1,0 +1,222 @@
+import { StatusBar } from 'expo-status-bar';
+import { useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  KeyboardAvoidingView,
+  Linking,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+
+import { ask, Reply } from './src/api';
+
+type Turn = { id: string; question: string; reply?: Reply };
+
+const SERIF = Platform.select({ ios: 'Georgia', default: 'serif' });
+const C = {
+  paper: '#F7F3EC',
+  card: '#FFFDF9',
+  ink: '#2A2520',
+  muted: '#6F665C',
+  line: '#E4DCCF',
+  accent: '#3E5F55',
+  warm: '#FBEFE3',
+  warmLine: '#E8C9A8',
+};
+
+const SUGGESTIONS = [
+  "I'm having trouble forgiving someone who hurt me",
+  'I keep worrying about tomorrow',
+  'How should I treat someone new to my community?',
+];
+
+// Model answers mark sources like [E2]; show them as plain verse references instead.
+function withReferences(answer: string, citations: { evidence_id: string; reference: string }[]) {
+  const byId = Object.fromEntries(citations.map((c) => [c.evidence_id, c.reference]));
+  return answer.replace(/\[(E\d+)\]/g, (_, id) => (byId[id] ? `(${byId[id]})` : ''));
+}
+
+function PhoneLinks() {
+  return (
+    <View style={styles.linkRow}>
+      <Pressable accessibilityRole="button" style={styles.linkButton} onPress={() => Linking.openURL('tel:988')}>
+        <Text style={styles.linkText}>Call 988</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" style={styles.linkButton} onPress={() => Linking.openURL('sms:988')}>
+        <Text style={styles.linkText}>Text 988</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function ReplyView({ reply }: { reply: Reply }) {
+  if (reply.kind === 'crisis') {
+    return (
+      <View style={[styles.card, styles.crisisCard]}>
+        <Text style={styles.body}>{reply.answer}</Text>
+        <PhoneLinks />
+      </View>
+    );
+  }
+  if (reply.kind !== 'answer') {
+    return (
+      <View style={styles.card}>
+        <Text style={styles.mutedBody}>{reply.message}</Text>
+      </View>
+    );
+  }
+  return (
+    <View style={styles.card}>
+      <Text style={styles.body}>{withReferences(reply.answer, reply.citations)}</Text>
+      <Text style={styles.sectionLabel}>Scripture</Text>
+      {reply.citations.map((c) => (
+        <View key={c.evidence_id} style={styles.verse}>
+          <Text style={styles.verseRef}>{c.reference}</Text>
+          <Text style={styles.verseText}>{c.text}</Text>
+        </View>
+      ))}
+      {reply.context.length > 0 && (
+        <Text style={styles.context}>Read in context: {reply.context.join('; ')}</Text>
+      )}
+      <Text style={styles.note}>
+        The explanation is generated and may be wrong. The verses are quoted exactly ({reply.citations[0]?.translation}).
+      </Text>
+    </View>
+  );
+}
+
+function Chat() {
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const list = useRef<FlatList<Turn>>(null);
+
+  async function send(text: string) {
+    const question = text.trim();
+    if (!question || busy) return;
+    const id = String(Date.now());
+    setDraft('');
+    setBusy(true);
+    setTurns((t) => [...t, { id, question }]);
+    const reply = await ask(question);
+    setTurns((t) => t.map((turn) => (turn.id === id ? { ...turn, reply } : turn)));
+    setBusy(false);
+  }
+
+  return (
+    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={styles.header}>
+          <Text style={styles.title}>Discern</Text>
+          <Text style={styles.subtitle}>Answers drawn only from Scripture</Text>
+        </View>
+
+        <FlatList
+          ref={list}
+          style={styles.flex}
+          contentContainerStyle={styles.list}
+          data={turns}
+          keyExtractor={(t) => t.id}
+          onContentSizeChange={() => list.current?.scrollToEnd({ animated: true })}
+          keyboardShouldPersistTaps="handled"
+          ListEmptyComponent={
+            <View style={styles.empty}>
+              <Text style={styles.emptyText}>What's on your mind? Ask about something you're facing.</Text>
+              {SUGGESTIONS.map((s) => (
+                <Pressable key={s} accessibilityRole="button" style={styles.suggestion} onPress={() => send(s)}>
+                  <Text style={styles.suggestionText}>{s}</Text>
+                </Pressable>
+              ))}
+            </View>
+          }
+          renderItem={({ item }) => (
+            <View>
+              <View style={styles.question}>
+                <Text style={styles.questionText}>{item.question}</Text>
+              </View>
+              {item.reply ? (
+                <ReplyView reply={item.reply} />
+              ) : (
+                <View style={styles.thinking}>
+                  <ActivityIndicator color={C.accent} />
+                  <Text style={styles.mutedBody}>Searching Scripture…</Text>
+                </View>
+              )}
+            </View>
+          )}
+        />
+
+        <View style={styles.composer}>
+          <TextInput
+            style={styles.input}
+            value={draft}
+            onChangeText={setDraft}
+            placeholder="Ask a question"
+            placeholderTextColor={C.muted}
+            multiline
+            maxLength={1000}
+            accessibilityLabel="Your question"
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Send"
+            disabled={busy || !draft.trim()}
+            onPress={() => send(draft)}
+            style={[styles.send, (busy || !draft.trim()) && styles.sendDisabled]}
+          >
+            <Text style={styles.sendText}>Ask</Text>
+          </Pressable>
+        </View>
+      </KeyboardAvoidingView>
+      <StatusBar style="dark" />
+    </SafeAreaView>
+  );
+}
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <Chat />
+    </SafeAreaProvider>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  screen: { flex: 1, backgroundColor: C.paper },
+  header: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: C.line },
+  title: { fontFamily: SERIF, fontSize: 26, color: C.ink },
+  subtitle: { fontSize: 13, color: C.muted, marginTop: 2 },
+  list: { padding: 16, gap: 16, flexGrow: 1 },
+  empty: { flex: 1, justifyContent: 'center', gap: 10 },
+  emptyText: { fontFamily: SERIF, fontSize: 20, lineHeight: 28, color: C.ink, marginBottom: 8 },
+  suggestion: { borderWidth: 1, borderColor: C.line, borderRadius: 12, padding: 14, backgroundColor: C.card },
+  suggestionText: { fontSize: 15, color: C.ink },
+  question: { alignSelf: 'flex-end', maxWidth: '85%', backgroundColor: C.accent, borderRadius: 16, padding: 12, marginBottom: 10 },
+  questionText: { color: '#FFFFFF', fontSize: 16, lineHeight: 22 },
+  card: { backgroundColor: C.card, borderRadius: 16, borderWidth: 1, borderColor: C.line, padding: 16, gap: 10 },
+  crisisCard: { backgroundColor: C.warm, borderColor: C.warmLine },
+  body: { fontSize: 16, lineHeight: 24, color: C.ink },
+  mutedBody: { fontSize: 15, lineHeight: 22, color: C.muted },
+  sectionLabel: { fontSize: 13, fontWeight: '600', color: C.muted, marginTop: 6 },
+  verse: { borderLeftWidth: 2, borderLeftColor: C.accent, paddingLeft: 12, gap: 2 },
+  verseRef: { fontSize: 13, fontWeight: '600', color: C.accent },
+  verseText: { fontFamily: SERIF, fontSize: 16, lineHeight: 24, color: C.ink },
+  context: { fontSize: 14, color: C.accent },
+  note: { fontSize: 12, lineHeight: 17, color: C.muted },
+  thinking: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 8 },
+  linkRow: { flexDirection: 'row', gap: 10 },
+  linkButton: { backgroundColor: C.accent, borderRadius: 10, paddingVertical: 10, paddingHorizontal: 16, minHeight: 44, justifyContent: 'center' },
+  linkText: { color: '#FFFFFF', fontWeight: '600', fontSize: 15 },
+  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, padding: 12, borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.paper },
+  input: { flex: 1, maxHeight: 120, minHeight: 44, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, fontSize: 16, color: C.ink },
+  send: { backgroundColor: C.accent, borderRadius: 12, minHeight: 44, paddingHorizontal: 18, justifyContent: 'center' },
+  sendDisabled: { opacity: 0.4 },
+  sendText: { color: '#FFFFFF', fontWeight: '600', fontSize: 16 },
+});
