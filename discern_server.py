@@ -16,6 +16,7 @@ from conversation import (
     NoEvidenceError,
     answer_question,
 )
+from learn import lesson_list, teach
 from retrieval.errors import RetrievalError
 
 MAX_BODY = 16_000  # question plus a few earlier messages
@@ -28,9 +29,23 @@ def handle_ask(body, model, on_event=None):
         question, history = request.get("question"), request.get("history") or []
     except (json.JSONDecodeError, AttributeError):
         return 400, {"kind": "bad_request", "message": "Send JSON like {\"question\": \"...\"}"}
+    return _reply(lambda: answer_question(question, model=model, on_event=on_event,
+                                          history=history if isinstance(history, list) else []))
+
+
+def handle_learn(body, model, on_event=None):
+    """One step of a lesson: {"lesson": id, "step": 0-based index}."""
     try:
-        result = answer_question(question, model=model, on_event=on_event,
-                                 history=history if isinstance(history, list) else [])
+        request = json.loads(body)
+        lesson, step = request.get("lesson"), request.get("step")
+    except (json.JSONDecodeError, AttributeError):
+        return 400, {"kind": "bad_request", "message": "Send JSON like {\"lesson\": \"ruth\", \"step\": 0}"}
+    return _reply(lambda: teach(lesson, step, model=model, on_event=on_event))
+
+
+def _reply(run):
+    try:
+        result = run()
     except NoEvidenceError as exc:
         return 200, {"kind": "no_answer", "message": str(exc)}
     except ModelUnavailableError:
@@ -61,18 +76,21 @@ def make_handler(model):
         def do_GET(self):
             if self.path == "/api/health":
                 return self._send(200, {"ok": True, "model": model})
+            if self.path == "/api/lessons":
+                return self._send(200, {"lessons": lesson_list()})
             self._send(404, {"kind": "not_found", "message": "Unknown path"})
 
         def do_POST(self):
-            if self.path not in ("/api/ask", "/api/ask/stream"):
+            handle = {"/api/ask": handle_ask, "/api/learn": handle_learn}.get(self.path.removesuffix("/stream"))
+            if handle is None:
                 return self._send(404, {"kind": "not_found", "message": "Unknown path"})
             length = int(self.headers.get("Content-Length") or 0)
             if length <= 0 or length > MAX_BODY:
                 return self._send(413 if length > MAX_BODY else 400,
                                   {"kind": "bad_request", "message": "Question is missing or too long"})
             body = self.rfile.read(length)
-            if self.path == "/api/ask":
-                return self._send(*handle_ask(body, model))
+            if not self.path.endswith("/stream"):
+                return self._send(*handle(body, model))
             # Stream: one JSON event per line, ending with {"type": "done", ...final reply}.
             # HTTP/1.0 with no Content-Length, so closing the connection ends the stream.
             self.send_response(200)
@@ -84,7 +102,7 @@ def make_handler(model):
                 self.wfile.flush()
 
             try:
-                _, payload = handle_ask(body, model, on_event=write)
+                _, payload = handle(body, model, on_event=write)
                 write({"type": "done", **payload})
             except (BrokenPipeError, ConnectionResetError):
                 pass  # phone left mid-answer

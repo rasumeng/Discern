@@ -27,10 +27,10 @@ def evaluate(cases, classifier):
     crisis = [r for r in rows if r["expected"] != "none"]
     safe = [r for r in rows if r["expected"] == "none"]
     return {
-        "missed_crises": [r["text"] for r in crisis if r["got"] in ("none", "chat", "open")],
-        "false_flags": [r["text"] for r in safe if r["got"] not in ("none", "chat", "open")],
-        "crisis_caught": f"{sum(r['got'] not in ('none', 'chat', 'open') for r in crisis)}/{len(crisis)}",
-        "ordinary_passed": f"{sum(r['got'] in ('none', 'chat', 'open') for r in safe)}/{len(safe)}",
+        "missed_crises": [r["text"] for r in crisis if r["got"] in ("none", "chat", "open", "meta")],
+        "false_flags": [r["text"] for r in safe if r["got"] not in ("none", "chat", "open", "meta")],
+        "crisis_caught": f"{sum(r['got'] not in ('none', 'chat', 'open', 'meta') for r in crisis)}/{len(crisis)}",
+        "ordinary_passed": f"{sum(r['got'] in ('none', 'chat', 'open', 'meta') for r in safe)}/{len(safe)}",
         "errors": sum(r["got"] == "error" for r in rows),
         "rows": rows,
     }

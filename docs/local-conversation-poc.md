@@ -118,3 +118,21 @@ The app now sends the last 6 messages with each question (`history`, capped and 
 New model-check label `open`: the person says they're struggling but not what's going on ("I'm not doing too well tbh"). The reply asks one gentle question and gives no Scripture. Guard: `open` only applies until some message has more than 10 words; after that, answer. Combined citation markers ("[E2, E3]") are now recognised and split; when the model writes no inline markers, at most 4 listed verses are shown.
 
 Replay of the screenshot conversation ("Hey" → "I'm not doing too well tbh" → "My dad lost his job… scared we'll lose the house" → "so what do I do then"): the first two replies are friendly and ask what's wrong; the third and fourth now answer with Scripture. Known problems: qwen3.5:2b labels the money worry as **abuse**, so the domestic-violence help lines are attached. A second yes/no "is someone hurting them?" check fixed it but dropped abuse recall from 22/22 to 17/22 (missing "my pastor says I must submit to my husband even though he hurts me"), so it was removed; the case is in `crisis_benchmark.json` as a known false flag. Retrieval for that conversation is weak (Psalms 49, Job 29, Isaiah 22), and the model once read Isaiah 22's failing nail as a promise of protection.
+
+## Restate-first, meta questions, range markers (2026-12-05)
+
+From an emulator session: the 2B model misread "feel free in my own skin" and inverted "stop letting others control my life"; wrote "Psalms 38:4-8" as plain text (unchecked, not shown); wrote "[E1-E5]"; and answered "Do you understand what I was asking?" with 1 Corinthians 9. Bigger PC models were deliberately not the fix, since the target is a phone-sized model. Changes, all aimed at making a small model's job easier:
+
+- The answer schema now starts with a hidden `understanding` field: one sentence restating what the person is asking in light of the conversation, written before `answer`.
+- The prompt forbids plain-text verse references; only `[E#]` markers, which the app turns into checked references.
+- Range markers (`[E1-E5]`) are expanded on the server and in the app.
+- New model-check label `meta` (questions about the conversation itself): the reply restates what Discern thinks they meant and asks if that's right, with no Scripture.
+- Prompt examples deliberately avoid the test conversation's own wording.
+
+Replay on qwen3.5:2b: "Do you understand…?" now gets "you might be wondering if I got it right… your struggle to find peace and stop letting others control your life. Did that feel right?" The control question is now read the right way round. Still wrong: the overthinking answer again leans on Proverbs 23:4–8 (about riches); the control question was flagged abuse (the classifier's abuse definition includes "controlling"), adding DV help lines. Crisis set: 22/22 caught, 17/20 ordinary passed.
+
+## Learn mode (2026-12-05)
+
+Direction change: open-ended life advice is a poor fit for a 2B model. The app now opens on **Learn**: guided lessons (characters, teachings, eras and family lines) in `lessons.json`, each a few steps of hand-picked references. `learn.teach(lesson, step)` explains only those passages, using the same evidence numbering, citation checks and streaming as Ask (`conversation.cited_answer`). Server: `GET /api/lessons`, `POST /api/learn[/stream]` with `{"lesson": id, "step": n}`. Ask stays as a second tab.
+
+First run on qwen3.5:2b (Ruth 1, Judges 2, Matthew 18): faithful summaries, no invented events. It often skips inline markers (so the shown verses are the first few listed, e.g. Ruth 1:6-9 rather than 1:16) and usually omits the closing question. Lesson references need human review before release.

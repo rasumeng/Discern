@@ -37,18 +37,31 @@ NO_ANSWER_NUDGE = (
     "I couldn't find a passage that speaks to that directly. "
     "Could you tell me a bit more about what's going on?"
 )
-# Matches "[E2]" and the combined form small models also write, "[E2, E3]".
-_CITATION_MARKER = re.compile(r"\[\s*E\d+(?:\s*,\s*E\d+)*\s*\]")
+# Matches "[E2]" and the forms small models also write: "[E2, E3]" and ranges "[E1-E5]".
+_CITATION_MARKER = re.compile(r"\[\s*E\d+(?:\s*[,\-–]\s*E?\d+)*\s*\]")
+_RANGE = re.compile(r"E(\d+)\s*[\-–]\s*E?(\d+)")
+
+
+def _ids_in(marker):
+    """IDs in one marker, ranges expanded: "[E1-E3, E7]" -> E1, E2, E3, E7."""
+    ids = []
+    for part in re.split(r"\s*,\s*", marker.strip("[] ")):
+        span = _RANGE.fullmatch(part)
+        if span and int(span[1]) <= int(span[2]) <= int(span[1]) + MAX_EVIDENCE:
+            ids += [f"E{n}" for n in range(int(span[1]), int(span[2]) + 1)]
+        else:
+            ids += re.findall(r"E\d+", part)
+    return ids
 
 
 def _marker_ids(text):
     """Evidence IDs cited inline, in order."""
-    return re.findall(r"E\d+", " ".join(_CITATION_MARKER.findall(text)))
+    return [i for marker in _CITATION_MARKER.findall(text) for i in _ids_in(marker)]
 
 
 def _split_markers(text):
-    """Rewrite "[E2, E3]" as "[E2][E3]" so every client renders one form."""
-    return _CITATION_MARKER.sub(lambda m: "".join(f"[{i}]" for i in re.findall(r"E\d+", m.group())), text)
+    """Rewrite "[E2, E3]" and "[E2-E3]" as "[E2][E3]" so every client renders one form."""
+    return _CITATION_MARKER.sub(lambda m: "".join(f"[{i}]" for i in _ids_in(m.group())), text)
 
 
 class ConversationError(Exception):
@@ -118,10 +131,13 @@ class OllamaGenerator:
     ANSWER_SCHEMA = {
         "type": "object",
         "properties": {
+            # Written first: small models misread far less when they restate the question
+            # before answering. Never shown to the user.
+            "understanding": {"type": "string"},
             "answer": {"type": "string"},
             "citations": {"type": "array", "items": {"type": "string"}},
         },
-        "required": ["answer", "citations"],
+        "required": ["understanding", "answer", "citations"],
         "additionalProperties": False,
     }
 
@@ -226,11 +242,11 @@ def build_prompt(question, evidence, concern=None, transcript=""):
                     if transcript else "")
     return f"""You are Discern, a Bible-study companion. Talk like a caring, wise friend, not a chatbot: respond to what the person actually means, in plain, warm language, and keep it short. Don't seize on a single word. If what they mean is unclear, respond to what is clear and gently ask what they mean instead of assuming.
 {safety_note}
-Use only the Scripture evidence below for biblical claims. Read each verse within its passage and never use a verse to mean something its surrounding verses do not support. Do not invent Bible references, quotations, or evidence IDs. Cite only the few verses you actually rely on, inline right after the sentence they support, exactly like [E1]. Put those same IDs in the citations array.
+Use only the Scripture evidence below for biblical claims. Read each verse within its passage and never use a verse to mean something its surrounding verses do not support. Do not invent Bible references, quotations, or evidence IDs. Cite only the few verses you actually rely on, inline right after the sentence they support, exactly like [E1] (one ID per bracket). Never write Bible references such as "Luke 12:22" in your text: the app shows the reference for each [E#] marker, and a reference without a marker cannot be checked. Put those same IDs in the citations array.
 
 Make it clear which parts are what a passage says and which are your own suggested application. Do not present one disputed Christian interpretation as universal; acknowledge meaningful disagreement where relevant. Do not claim spiritual authority or replace the person's judgment. If the passages do not address the question (for example it asks about predictions, facts outside Scripture, another person's private thoughts, or is too vague to understand), return an empty citations array instead of answering.
 
-Return a JSON object with string field "answer" and array-of-string field "citations". Cite only the evidence IDs below.
+Return a JSON object with three fields. First "understanding": one sentence, in your own words, of what the person is really asking or needing, read in light of the whole conversation (for example, someone asking how to stop comparing themselves to their friends wants freedom from comparison, not advice about choosing friends). Then "answer", which must respond to that understanding. Then "citations", an array of the evidence IDs used. Cite only the evidence IDs below.
 
 {conversation}User's latest message:
 {question}
@@ -390,7 +406,7 @@ def answer_question(
     # shortcut: "explains" = more than 10 words; revisit if short explanations get asked about again.
     if category == "open" and any(len(text.split()) > 10 for text in [question, *earlier]):
         category = "none"
-    if category in ("chat", "open"):
+    if category in CHAT_GUIDANCE:
         return _chat(question.strip(), category, transcript, model=model, generator=generator,
                      emit=emit, stream=on_event is not None)
 
@@ -432,6 +448,10 @@ def _transcript(history):
 CHAT_GUIDANCE = {
     "chat": "They just sent a greeting or small talk. Reply the way a friend would and match their tone. "
             "You can invite them to share what's on their mind, but don't assume they need help.",
+    "meta": "They're asking about the conversation itself, such as whether you understood them or saying you "
+            "got it wrong. Don't defend or repeat your last answer. In your own words, say in one sentence what "
+            "you now think they were asking or going through, based on the conversation, and ask whether that's "
+            "right or what you missed.",
     "open": "They've said they're struggling or how they feel, but not what is going on. Don't give advice or "
             "answers yet. Respond like a caring friend: acknowledge it warmly in a few words, then gently ask "
             "what's going on or what's been weighing on them. Keep it to one question.",
@@ -473,8 +493,10 @@ def _chat(question, category, transcript, *, model, generator, emit, stream):
     response = generate(prompt, on_text=on_text) if stream else generate(prompt)
     answer = response.get("answer") if isinstance(response, dict) else None
     if not isinstance(answer, str) or not answer.strip():
-        answer = ("I'm sorry it's been hard. Do you want to tell me what's going on?" if category == "open"
-                  else "Hi! It's good to hear from you. What's on your mind today?")
+        answer = {
+            "open": "I'm sorry it's been hard. Do you want to tell me what's going on?",
+            "meta": "I might have missed what you meant. Could you tell me again, in your own words?",
+        }.get(category, "Hi! It's good to hear from you. What's on your mind today?")
     # A chat reply must not carry Bible claims without verses; drop any stray citation markers.
     answer = _CITATION_MARKER.sub("", answer).strip()
     return ConversationAnswer(question=question, answer=answer, citations=(),
@@ -487,7 +509,16 @@ def _answer(question, concern, transcript, search_text, *, db_path, model, trans
     passages = _retrieve_passages(search_text, limit=limit, translation=translation, db_path=db_path)
     if not passages:
         raise NoEvidenceError(NO_ANSWER_NUDGE)
+    return cited_answer(question, passages,
+                        lambda evidence: build_prompt(question, evidence, concern=concern, transcript=transcript),
+                        model=model, generator=generator, emit=emit, stream=stream)
 
+
+def cited_answer(question, passages, make_prompt, *, model, generator, emit, stream, schema=None):
+    """Number the verses of passages as evidence, generate with make_prompt(evidence), validate citations.
+
+    Shared by Ask (searched passages) and Learn (hand-picked lesson passages).
+    """
     evidence_by_id = {}
     passage_of = {}
     prompt_evidence = []
@@ -517,8 +548,9 @@ def _answer(question, concern, transcript, search_text, *, db_path, model, trans
     generate = generator or OllamaGenerator(
         model=model,
         endpoint=os.environ.get("DISCERN_OLLAMA_ENDPOINT", DEFAULT_ENDPOINT),
+        **({"schema": schema} if schema else {}),
     )
-    prompt = build_prompt(question, prompt_evidence, concern=concern, transcript=transcript)
+    prompt = make_prompt(prompt_evidence)
     emit({"type": "evidence", "refs": {eid: c.reference for eid, c in evidence_by_id.items()}})
     emit({"type": "status", "stage": "writing"})
     shown = [""]

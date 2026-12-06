@@ -124,6 +124,9 @@ class ConversationTests(unittest.TestCase):
         cited = validate_citations({"answer": "Revive me [E1]. Teach me [E2, E3].", "citations": []}, evidence)
         self.assertEqual(cited, ("Psalms 119:25", "Psalms 119:26", "Psalms 119:27"))
         self.assertEqual(_split_markers("Teach me [E2, E3]."), "Teach me [E2][E3].")
+        self.assertEqual(_split_markers("Birds [E1-E3] and [E5–E5]."), "Birds [E1][E2][E3] and [E5].")
+        cited = validate_citations({"answer": "All [E1-E3].", "citations": []}, evidence)
+        self.assertEqual(len(cited), 3)
 
     def test_invented_ids_are_dropped_and_garbled_ids_cleaned(self):
         evidence = {"E1": "Matthew 6:14", "E15": "Luke 6:37"}

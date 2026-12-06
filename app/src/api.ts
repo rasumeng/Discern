@@ -30,19 +30,39 @@ export const API_URL = process.env.EXPO_PUBLIC_DISCERN_API ?? 'http://192.168.1.
 
 export type Message = { role: 'user' | 'assistant'; text: string };
 
-export async function ask(
+export function ask(
   question: string,
   history: Message[], // earlier messages, oldest first, so follow-ups make sense
   onProgress: (p: Progress) => void,
 ): Promise<Reply> {
+  return stream('/api/ask/stream', { question, history }, onProgress);
+}
+
+export type Lesson = { id: string; kind: string; title: string; summary: string; steps: string[] };
+
+export async function lessons(): Promise<Lesson[] | null> {
+  try {
+    const response = await fetch(`${API_URL}/api/lessons`);
+    return (await response.json()).lessons;
+  } catch {
+    return null; // offline: the screen says so
+  }
+}
+
+// One part of a guided lesson; replies just like ask().
+export function learn(lesson: string, step: number, onProgress: (p: Progress) => void): Promise<Reply> {
+  return stream('/api/learn/stream', { lesson, step }, onProgress);
+}
+
+async function stream(path: string, body: object, onProgress: (p: Progress) => void): Promise<Reply> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 120_000); // small local models can be slow
   try {
     // expo/fetch, unlike the built-in fetch, can read the response while it is still arriving.
-    const response = await fetch(`${API_URL}/api/ask/stream`, {
+    const response = await fetch(`${API_URL}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question, history }),
+      body: JSON.stringify(body),
       signal: controller.signal,
     });
     if (!response.body) throw new Error('no response body');

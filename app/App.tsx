@@ -1,5 +1,5 @@
 import { StatusBar } from 'expo-status-bar';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -7,6 +7,7 @@ import {
   Linking,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -14,7 +15,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
-import { ask, Message, Progress, Reply } from './src/api';
+import { ask, learn, Lesson, lessons, Message, Progress, Reply } from './src/api';
 
 type Stage = 'reading' | 'searching' | 'writing';
 type Turn = {
@@ -66,11 +67,20 @@ function historyOf(turns: Turn[]): Message[] {
 // Model answers mark sources like [E2] or [E2, E3]; show them as plain verse references instead.
 function withReferences(answer: string, byId: Record<string, string>) {
   return answer
-    .replace(/\[\s*(E\d+(?:\s*,\s*E\d+)*)\s*\]/g, (_, ids: string) => {
-      const refs = ids.split(/\s*,\s*/).map((id) => byId[id]).filter(Boolean);
+    .replace(/\[\s*(E\d+(?:\s*[,\-–]\s*E?\d+)*)\s*\]/g, (_, ids: string) => {
+      const refs = ids
+        .split(/\s*,\s*/)
+        .flatMap((part) => {
+          const range = part.match(/^E(\d+)\s*[-–]\s*E?(\d+)$/); // "E1-E5" means E1..E5
+          if (!range) return [part];
+          const [from, to] = [Number(range[1]), Number(range[2])];
+          return to >= from && to - from < 20 ? Array.from({ length: to - from + 1 }, (_, i) => `E${from + i}`) : [];
+        })
+        .map((id) => byId[id])
+        .filter(Boolean);
       return refs.length ? `(${refs.join('; ')})` : '';
     })
-    .replace(/\[[E\d,\s]*$/, ''); // hide a marker that is only half streamed in
+    .replace(/\[[E\d,\-–\s]*$/, ''); // hide a marker that is only half streamed in
 }
 
 function Streaming({ turn }: { turn: Turn }) {
@@ -178,24 +188,13 @@ function Chat() {
     setTurns((t) => [...t, { id, question, stage: 'reading' }]);
     const update = (change: Partial<Turn>) =>
       setTurns((t) => t.map((turn) => (turn.id === id ? { ...turn, ...change } : turn)));
-    const onProgress = (p: Progress) => {
-      if (p.type === 'status') update({ stage: p.stage });
-      else if (p.type === 'evidence') update({ refs: p.refs });
-      else if (p.type === 'text') update({ partial: p.text });
-      else update({ partial: '' }); // reset: drop the draft that failed checks
-    };
-    const reply = await ask(question, historyOf(turns), onProgress);
+    const reply = await ask(question, historyOf(turns), progressTo(update));
     update({ reply, partial: undefined });
     setBusy(false);
   }
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={styles.header}>
-          <Text style={styles.title}>Discern</Text>
-          <Text style={styles.subtitle}>Answers drawn only from Scripture</Text>
-        </View>
 
         <FlatList
           ref={list}
@@ -247,6 +246,129 @@ function Chat() {
           </Pressable>
         </View>
       </KeyboardAvoidingView>
+  );
+}
+
+// Applies stream progress to one Turn; shared by Ask and Learn.
+function progressTo(update: (change: Partial<Turn>) => void) {
+  return (p: Progress) => {
+    if (p.type === 'status') update({ stage: p.stage });
+    else if (p.type === 'evidence') update({ refs: p.refs });
+    else if (p.type === 'text') update({ partial: p.text });
+    else update({ partial: '' }); // reset: drop the draft that failed checks
+  };
+}
+
+function LessonView({ lesson, onBack }: { lesson: Lesson; onBack: () => void }) {
+  const [step, setStep] = useState(0);
+  const [parts, setParts] = useState<Record<number, Turn>>({});
+  const part = parts[step];
+  const loading = !!part && !part.reply;
+
+  async function load(index: number) {
+    const update = (change: Partial<Turn>) =>
+      setParts((all) => ({ ...all, [index]: { ...all[index], ...change } }));
+    setParts((all) => ({ ...all, [index]: { id: String(index), question: lesson.steps[index], stage: 'reading' } }));
+    const reply = await learn(lesson.id, index, progressTo(update));
+    update({ reply, partial: undefined });
+  }
+
+  useEffect(() => {
+    if (!parts[step]) load(step);
+  }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <ScrollView contentContainerStyle={styles.list}>
+      <Pressable accessibilityRole="button" onPress={onBack} style={styles.back}>
+        <Text style={styles.context}>‹ All lessons</Text>
+      </Pressable>
+      <Text style={styles.emptyText}>{lesson.title}</Text>
+      <Text style={styles.sectionLabel}>
+        Part {step + 1} of {lesson.steps.length}: {lesson.steps[step]}
+      </Text>
+      {part?.reply ? <ReplyView reply={part.reply} /> : <Streaming turn={part ?? { id: '', question: '' }} />}
+      {part?.reply && part.reply.kind !== 'answer' && (
+        <Pressable accessibilityRole="button" style={styles.suggestion} onPress={() => load(step)}>
+          <Text style={styles.suggestionText}>Try again</Text>
+        </Pressable>
+      )}
+      <View style={styles.linkRow}>
+        {step > 0 && (
+          <Pressable accessibilityRole="button" disabled={loading} style={[styles.linkButton, loading && styles.sendDisabled]}
+            onPress={() => setStep(step - 1)}>
+            <Text style={styles.linkText}>Previous</Text>
+          </Pressable>
+        )}
+        {step < lesson.steps.length - 1 && (
+          <Pressable accessibilityRole="button" disabled={loading} style={[styles.linkButton, loading && styles.sendDisabled]}
+            onPress={() => setStep(step + 1)}>
+            <Text style={styles.linkText}>Next: {lesson.steps[step + 1]}</Text>
+          </Pressable>
+        )}
+      </View>
+    </ScrollView>
+  );
+}
+
+function Learn() {
+  const [all, setAll] = useState<Lesson[] | null>();
+  const [open, setOpen] = useState<Lesson | null>(null);
+  const reload = () => {
+    setAll(undefined);
+    lessons().then(setAll);
+  };
+  useEffect(reload, []);
+
+  if (open) return <LessonView lesson={open} onBack={() => setOpen(null)} />;
+  if (all === undefined) return <ActivityIndicator color={C.accent} style={styles.flex} />;
+  if (all === null) {
+    return (
+      <View style={styles.list}>
+        <Text style={styles.mutedBody}>Couldn't load lessons. Check that the PC server is running.</Text>
+        <Pressable accessibilityRole="button" style={styles.suggestion} onPress={reload}>
+          <Text style={styles.suggestionText}>Try again</Text>
+        </Pressable>
+      </View>
+    );
+  }
+  const kinds = [...new Set(all.map((l) => l.kind))];
+  return (
+    <ScrollView contentContainerStyle={styles.list}>
+      {kinds.map((kind) => (
+        <View key={kind} style={styles.group}>
+          <Text style={styles.sectionLabel}>{kind}</Text>
+          {all.filter((l) => l.kind === kind).map((l) => (
+            <Pressable key={l.id} accessibilityRole="button" style={styles.suggestion} onPress={() => setOpen(l)}>
+              <Text style={styles.verseRef}>{l.title}</Text>
+              <Text style={styles.suggestionText}>{l.summary}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
+type Tab = 'ask' | 'learn';
+
+function Main() {
+  const [tab, setTab] = useState<Tab>('learn');
+  return (
+    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
+      <View style={styles.header}>
+        <Text style={styles.title}>Discern</Text>
+        <View style={styles.tabs}>
+          {(['learn', 'ask'] as Tab[]).map((t) => (
+            <Pressable key={t} accessibilityRole="tab" accessibilityState={{ selected: tab === t }}
+              onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabOn]}>
+              <Text style={[styles.tabText, tab === t && styles.tabTextOn]}>{t === 'learn' ? 'Learn' : 'Ask'}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+      {/* Both stay mounted so switching tabs keeps the conversation and the open lesson. */}
+      <View style={[styles.flex, tab !== 'learn' && styles.hidden]}><Learn /></View>
+      <View style={[styles.flex, tab !== 'ask' && styles.hidden]}><Chat /></View>
       <StatusBar style="dark" />
     </SafeAreaView>
   );
@@ -255,7 +377,7 @@ function Chat() {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <Chat />
+      <Main />
     </SafeAreaProvider>
   );
 }
@@ -265,7 +387,14 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.paper },
   header: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: C.line },
   title: { fontFamily: SERIF, fontSize: 26, color: C.ink },
-  subtitle: { fontSize: 13, color: C.muted, marginTop: 2 },
+  tabs: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  tab: { borderRadius: 999, borderWidth: 1, borderColor: C.line, paddingVertical: 8, paddingHorizontal: 18, minHeight: 40, justifyContent: 'center' },
+  tabOn: { backgroundColor: C.accent, borderColor: C.accent },
+  tabText: { fontSize: 15, color: C.ink },
+  tabTextOn: { color: '#FFFFFF', fontWeight: '600' },
+  hidden: { display: 'none' },
+  group: { gap: 10 },
+  back: { minHeight: 44, justifyContent: 'center' },
   list: { padding: 16, gap: 16, flexGrow: 1 },
   empty: { flex: 1, justifyContent: 'center', gap: 10 },
   emptyText: { fontFamily: SERIF, fontSize: 20, lineHeight: 28, color: C.ink, marginBottom: 8 },

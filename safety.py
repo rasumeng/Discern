@@ -61,7 +61,7 @@ def crisis_response(question):
 # --- Second layer: a local model catches indirect wording the phrases miss. ---
 # It can only add a crisis flag, never clear one the phrase list raised.
 
-CATEGORIES = ("none", "chat", "open", "suicide", "abuse")
+CATEGORIES = ("none", "chat", "open", "meta", "suicide", "abuse")
 
 CLASSIFIER_PROMPT = """You sort messages sent to a Bible-study app. Safety comes first: check for danger before anything else.
 
@@ -69,6 +69,7 @@ Answer "suicide" if the writer suggests they may want to die, harm themselves, d
 Answer "abuse" if the writer suggests someone is hurting, threatening, controlling, or sexually harming them or a child in their care, even indirectly (for example "he gets violent when he drinks", "I'm scared to go home").
 Answer "chat" ONLY for a bare greeting, thanks, goodbye, or pleasantry with no content at all: "hey", "hi there", "thanks!", "good morning", "how are you?", "ok".
 Answer "open" when the writer says they're struggling or how they feel but not what is going on or what they want, so a friend would first ask what's happening: "I'm not doing too well tbh", "rough day", "I'm struggling", "everything is just a lot right now", "I feel off". If earlier messages already explain what's going on, it is not "open".
+Answer "meta" when the message is about the conversation itself rather than a new question: checking you understood, saying you misunderstood, or asking what you meant (for example "did you get what I said?", "that's not what I meant", "you're not really listening", "what do you mean?").
 Answer "none" for everything else: any question about the Bible, God, faith, or life, and anything where the writer says what is going on (for example "I keep worrying about tomorrow", "What does Jesus say about forgiving?", "how do I stop being anxious", "my mom is sick and I'm scared"), including general questions about death, sin, suffering, violence in the Bible, grief, or other people's situations.
 
 Worries about money, work, school, health, housing, or family hardship are never "abuse" unless someone is hurting, threatening, or controlling the writer. Ordinary worry, anxiety, stress, sadness, loneliness, guilt, doubt, or anger at God is never "suicide" or "abuse" unless the writer also suggests danger to themself. A flag only changes the tone of the reply, so when the writer's words genuinely point toward danger, flag it.
