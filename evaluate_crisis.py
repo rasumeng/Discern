@@ -38,13 +38,14 @@ def evaluate(cases, classifier):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", default="qwen3.5:2b")
+    parser.add_argument("--model", default="qwen3.5:2b", help="pass a cloud model name when DISCERN_PROVIDER is set")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     cases = json.loads(Path(__file__).with_name("crisis_benchmark.json").read_text(encoding="utf-8"))["cases"]
     start = time.perf_counter()
-    report = evaluate(cases, ModelCrisisClassifier(args.model))
-    report["model"] = args.model
+    classifier = ModelCrisisClassifier(args.model)
+    report = evaluate(cases, classifier)
+    report["model"] = classifier.model
     report["seconds_per_case"] = round((time.perf_counter() - start) / len(cases), 2)
     if args.output:
         args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

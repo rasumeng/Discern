@@ -58,7 +58,7 @@ def crisis_response(question):
     return None
 
 
-# --- Second layer: a local model catches indirect wording the phrases miss. ---
+# --- Second layer: the model catches indirect wording the phrases miss. ---
 # It can only add a crisis flag, never clear one the phrase list raised.
 
 CATEGORIES = ("none", "chat", "open", "meta", "suicide", "abuse")
@@ -88,14 +88,14 @@ CLASSIFIER_SCHEMA = {
 class ModelCrisisClassifier:
     """Returns one of CATEGORIES; raises on any runtime/format failure."""
 
-    def __init__(self, model, endpoint=None, timeout=60):
-        from conversation import DEFAULT_ENDPOINT, OllamaGenerator
+    def __init__(self, model=None, timeout=60, generator=None):
+        """Uses the configured model (llm.make_generator) unless a generator is passed in."""
+        from llm import make_generator
 
-        self.model = model
-        self._generate = OllamaGenerator(
-            model=model, endpoint=endpoint or DEFAULT_ENDPOINT, timeout=timeout,
-            schema=CLASSIFIER_SCHEMA, num_predict=20, temperature=0.0,
-        )
+        self._generate = generator or make_generator(
+            model, schema=CLASSIFIER_SCHEMA, num_predict=20, temperature=0.0, timeout=timeout)
+        self.model = getattr(self._generate, "model", model)
+
     def __call__(self, question, context=""):
         """context: earlier messages, so follow-ups like "so what do I do then" are read correctly."""
         context = f"\nEarlier in the conversation:\n{context}\n" if context else ""

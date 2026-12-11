@@ -1,20 +1,27 @@
 """Small offline-first RAG conversation layer over Discern retrieval.
 
-Generation is delegated to a local Ollama instance only. Citations are
-validated against retrieved verse IDs and rendered from the database.
+Generation goes through llm.make_generator (local Ollama by default, or a cloud
+model by setting). Citations are validated against retrieved verse IDs and
+rendered from the database.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import re
-import urllib.error
-import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 
 from database import DB_PATH
+from llm import (  # noqa: F401  re-exported: callers and tests import these from here
+    DEFAULT_ENDPOINT,
+    DEFAULT_MODEL,
+    ConversationError,
+    InvalidModelResponseError,
+    ModelUnavailableError,
+    OllamaGenerator,
+    _validate_endpoint,
+    make_generator,
+)
 from retrieval import get_passage_context, search_scripture
 from safety import (
     _MESSAGES as CRISIS_MESSAGES,
@@ -26,8 +33,6 @@ from safety import (
 )
 from semantic import passage_reference
 
-DEFAULT_MODEL = "qwen2.5:0.5b"
-DEFAULT_ENDPOINT = "http://127.0.0.1:11434"
 MAX_QUESTION_LENGTH = 1000
 MAX_SEARCH_RESULTS = 4
 MAX_EVIDENCE = 15
@@ -64,20 +69,8 @@ def _split_markers(text):
     return _CITATION_MARKER.sub(lambda m: "".join(f"[{i}]" for i in _ids_in(m.group())), text)
 
 
-class ConversationError(Exception):
-    """Base exception for local conversation failures."""
-
-
-class ModelUnavailableError(ConversationError):
-    """The local model runtime or requested model is unavailable."""
-
-
 class NoEvidenceError(ConversationError):
     """Retrieval found no Scripture text suitable for an answer."""
-
-
-class InvalidModelResponseError(ConversationError):
-    """The model response is malformed or cites unprovided evidence."""
 
 
 @dataclass(frozen=True)
@@ -116,85 +109,6 @@ class ConversationAnswer:
             "semantic_grounding_verified": False,
             "verification_note": "Citation IDs are validated against retrieved verses; whether each claim is supported is not automatically verified.",
         }
-
-
-def _validate_endpoint(endpoint):
-    parsed = urllib.parse.urlparse(endpoint)
-    if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
-        raise ValueError("Ollama endpoint must use HTTP on localhost; remote endpoints are disabled")
-    return endpoint.rstrip("/")
-
-
-class OllamaGenerator:
-    """Minimal stdlib-only client for a local Ollama chat endpoint."""
-
-    ANSWER_SCHEMA = {
-        "type": "object",
-        "properties": {
-            # Written first: small models misread far less when they restate the question
-            # before answering. Never shown to the user.
-            "understanding": {"type": "string"},
-            "answer": {"type": "string"},
-            "citations": {"type": "array", "items": {"type": "string"}},
-        },
-        "required": ["understanding", "answer", "citations"],
-        "additionalProperties": False,
-    }
-
-    def __init__(self, model=DEFAULT_MODEL, endpoint=DEFAULT_ENDPOINT, timeout=180,
-                 schema=ANSWER_SCHEMA, num_predict=400, temperature=0.2):
-        if not model or not isinstance(model, str):
-            raise ValueError("model must be a non-empty local model name")
-        self.model = model
-        self.endpoint = _validate_endpoint(endpoint)
-        self.timeout = timeout
-        self.schema = schema
-        self.options = {"temperature": temperature, "num_ctx": 4096, "num_predict": num_predict}
-
-    def __call__(self, prompt, on_text=None):
-        """Return the parsed JSON reply. on_text(raw_so_far) is called as tokens stream in."""
-        payload = {
-            "model": self.model,
-            "stream": on_text is not None,
-            "think": False,
-            "format": self.schema,
-            "messages": [
-                {"role": "system", "content": "Follow the user's instruction and return only the required JSON object."},
-                {"role": "user", "content": prompt},
-            ],
-            "options": self.options,
-        }
-        request = urllib.request.Request(
-            f"{self.endpoint}/api/chat",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                if on_text is None:
-                    body = json.loads(response.read().decode("utf-8"))
-                else:
-                    # Ollama streams one JSON object per line, each holding the next piece of text.
-                    content = ""
-                    for line in response:
-                        if line.strip():
-                            content += json.loads(line)["message"]["content"]
-                            on_text(content)
-                    body = {"message": {"content": content}}
-        except (OSError, urllib.error.URLError, TimeoutError) as exc:
-            raise ModelUnavailableError(
-                f"Could not reach local Ollama at {self.endpoint}: {exc}"
-            ) from exc
-        except (UnicodeDecodeError, json.JSONDecodeError, KeyError) as exc:
-            raise ModelUnavailableError("Ollama returned an invalid response") from exc
-        try:
-            return json.loads(body["message"]["content"])
-        except (KeyError, TypeError, json.JSONDecodeError) as exc:
-            sample = str(body.get("message", {}).get("content", ""))[:240]
-            raise InvalidModelResponseError(
-                f"Model did not return valid JSON; response began: {sample!r}"
-            ) from exc
 
 
 _ANSWER_START = re.compile(r'"answer"\s*:\s*"')
@@ -357,7 +271,7 @@ def answer_question(
     question,
     *,
     db_path=DB_PATH,
-    model=DEFAULT_MODEL,
+    model=None,
     translation="WEBP",
     limit=MAX_SEARCH_RESULTS,
     generator=None,
@@ -365,7 +279,9 @@ def answer_question(
     on_event=None,
     history=(),
 ):
-    """Screen for crisis, retrieve evidence, ask a local model, then validate citation IDs.
+    """Screen for crisis, retrieve evidence, ask the model, then validate citation IDs.
+
+    model: None uses the configured default (see llm.py); generator replaces the model entirely.
 
     history: earlier messages, oldest first, as {"role": "user" | "assistant", "text": str}.
 
@@ -390,8 +306,7 @@ def answer_question(
     if crisis:
         concern = crisis[0]
     else:
-        classify = classifier or ModelCrisisClassifier(
-            model, endpoint=os.environ.get("DISCERN_OLLAMA_ENDPOINT", DEFAULT_ENDPOINT))
+        classify = classifier or ModelCrisisClassifier(model)
         try:
             category = classify(question.strip(), transcript) if transcript else classify(question.strip())
             concern = category if category in CRISIS_MESSAGES else None
@@ -477,10 +392,7 @@ CHAT_SCHEMA = {
 
 def _chat(question, category, transcript, *, model, generator, emit, stream):
     """Short friendly reply, no Scripture: small talk ("chat"), or asking what's wrong ("open")."""
-    generate = generator or OllamaGenerator(
-        model=model, endpoint=os.environ.get("DISCERN_OLLAMA_ENDPOINT", DEFAULT_ENDPOINT),
-        schema=CHAT_SCHEMA, num_predict=120, temperature=0.6,
-    )
+    generate = generator or make_generator(model, schema=CHAT_SCHEMA, num_predict=120, temperature=0.6)
     emit({"type": "status", "stage": "writing"})
 
     def on_text(raw):
@@ -500,7 +412,7 @@ def _chat(question, category, transcript, *, model, generator, emit, stream):
     # A chat reply must not carry Bible claims without verses; drop any stray citation markers.
     answer = _CITATION_MARKER.sub("", answer).strip()
     return ConversationAnswer(question=question, answer=answer, citations=(),
-                              model="chat:" + (model if generator is None else getattr(generator, "model", "injected")))
+                              model="chat:" + getattr(generate, "model", "injected"))
 
 
 def _answer(question, concern, transcript, search_text, *, db_path, model, translation, limit, generator, emit, stream):
@@ -545,11 +457,7 @@ def cited_answer(question, passages, make_prompt, *, model, generator, emit, str
 
     if not evidence_by_id:
         raise NoEvidenceError(NO_ANSWER_NUDGE)
-    generate = generator or OllamaGenerator(
-        model=model,
-        endpoint=os.environ.get("DISCERN_OLLAMA_ENDPOINT", DEFAULT_ENDPOINT),
-        **({"schema": schema} if schema else {}),
-    )
+    generate = generator or make_generator(model, **({"schema": schema} if schema else {}))
     prompt = make_prompt(prompt_evidence)
     emit({"type": "evidence", "refs": {eid: c.reference for eid, c in evidence_by_id.items()}})
     emit({"type": "status", "stage": "writing"})
@@ -582,5 +490,5 @@ def cited_answer(question, passages, make_prompt, *, model, generator, emit, str
         answer=_split_markers(response["answer"].strip()),
         citations=citations,
         context=tuple(dict.fromkeys(passage_of[c.evidence_id] for c in citations)),
-        model=model if generator is None else getattr(generator, "model", "injected"),
+        model=getattr(generate, "model", "injected"),
     )

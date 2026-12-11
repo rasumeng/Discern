@@ -6,8 +6,6 @@ import sys
 
 from conversation import (
     ConversationError,
-    DEFAULT_MODEL,
-    OllamaGenerator,
     answer_question,
 )
 from retrieval.errors import RetrievalError
@@ -15,11 +13,11 @@ from retrieval.errors import RetrievalError
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Ask a question using local Scripture retrieval and a local Ollama model"
+        description="Ask a question using local Scripture retrieval and the configured model (local Ollama by default)"
     )
     parser.add_argument("question", help="natural-language question")
     parser.add_argument("--db", help="SQLite database path")
-    parser.add_argument("--model", default=DEFAULT_MODEL, help="already-installed local Ollama model")
+    parser.add_argument("--model", help="model name (default: DISCERN_MODEL, else the local default)")
     parser.add_argument("--translation", default="WEBP")
     parser.add_argument("--limit", type=int, default=4, help="maximum FTS5 hits to expand")
     parser.add_argument("--json", action="store_true", help="emit structured JSON")
@@ -58,7 +56,7 @@ def main(argv=None):
         if result.context:
             print("\nRead in context: " + "; ".join(result.context))
         print("\nPrototype note: generated interpretation is not independently verified; read the cited passages in context.")
-        print(f"\nLocal model: {result.model}")
+        print(f"\nModel: {result.model}")
     return 0
 
 

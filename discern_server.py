@@ -1,6 +1,7 @@
 """Small HTTP API so the phone app can use the local chat on this PC.
 
 python discern_server.py --model qwen3.5:2b
+The model provider (local Ollama by default, or a cloud model) is set in llm.py's settings.
 Listens on all network interfaces so a phone on the same Wi-Fi can reach it.
 shortcut: no auth and plain HTTP; fine on a home network, not on public Wi-Fi or the internet.
 """
@@ -10,13 +11,13 @@ import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from conversation import (
-    DEFAULT_MODEL,
     InvalidModelResponseError,
     ModelUnavailableError,
     NoEvidenceError,
     answer_question,
 )
 from learn import lesson_list, teach
+from llm import provider_name, resolve_model
 from retrieval.errors import RetrievalError
 
 MAX_BODY = 16_000  # question plus a few earlier messages
@@ -49,7 +50,8 @@ def _reply(run):
     except NoEvidenceError as exc:
         return 200, {"kind": "no_answer", "message": str(exc)}
     except ModelUnavailableError:
-        return 503, {"kind": "model_unavailable", "message": "The local model isn't running on the PC. Start Ollama and try again."}
+        return 503, {"kind": "model_unavailable", "message": "The model isn't available right now. Please try again in a moment."
+                     if provider_name() != "ollama" else "The local model isn't running on the PC. Start Ollama and try again."}
     except InvalidModelResponseError:
         return 502, {"kind": "model_error", "message": "The model gave an answer that couldn't be checked against Scripture. Please try again."}
     except (ValueError, RetrievalError) as exc:
@@ -114,11 +116,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--model", help="model name (default: DISCERN_MODEL, else the local default)")
     args = parser.parse_args()
+    model = resolve_model(args.model)  # fail at startup, not on the first question, if unset
     # Single-threaded on purpose: one local model answers one question at a time.
-    server = HTTPServer((args.host, args.port), make_handler(args.model))
-    print(f"Discern API on http://{args.host}:{args.port} using {args.model}", flush=True)
+    server = HTTPServer((args.host, args.port), make_handler(model))
+    print(f"Discern API on http://{args.host}:{args.port} using {provider_name()} model {model}", flush=True)
     server.serve_forever()
 
 
