@@ -25,7 +25,7 @@ _cache = {}
 
 
 def ollama_embed(texts, model=EMBED_MODEL):
-    from conversation import DEFAULT_ENDPOINT, ModelUnavailableError, _validate_endpoint
+    from llm import DEFAULT_ENDPOINT, ModelUnavailableError, _validate_endpoint
 
     endpoint = _validate_endpoint(os.environ.get("DISCERN_OLLAMA_ENDPOINT", DEFAULT_ENDPOINT))
     request = urllib.request.Request(

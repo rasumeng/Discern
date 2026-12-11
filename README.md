@@ -17,7 +17,8 @@ Discern is a working prototype: a Python server on a PC, and an Expo phone app t
 |---|---|
 | Bible text: the World English Bible (WEBP) parsed from USFM into SQLite | `ingest_webp.py`, `database.py` |
 | Search: FTS5 keyword search, plus verse and passage embeddings (nomic-embed-text) fused with rank fusion | `retrieval/`, `semantic.py` |
-| Answers: local model through Ollama, JSON output, citation checks | `conversation.py` |
+| Answers: JSON output, citation checks | `conversation.py` |
+| Model interface: local Ollama by default, or a cloud model by setting | `llm.py` |
 | Lessons | `learn.py`, `lessons.json` |
 | Crisis checks | `safety.py` |
 | HTTP API for the app | `discern_server.py` |
@@ -61,6 +62,19 @@ You can also ask from the command line:
 ```powershell
 .venv\Scripts\python.exe discern_chat.py "What does the Bible say about worry?" --model qwen3.5:2b
 ```
+
+## Choosing the model
+
+Every model call goes through `llm.py`, so switching models is a setting, not a code change. With nothing set, Discern uses local Ollama. To use a cloud model with an OpenAI-compatible Chat Completions API instead, set these before starting the server:
+
+```powershell
+$env:DISCERN_PROVIDER = "openai"
+$env:DISCERN_MODEL = "<model name>"
+$env:DISCERN_CLOUD_API_KEY = "<your key>"   # never commit this
+$env:DISCERN_CLOUD_BASE_URL = "https://api.openai.com/v1"   # optional; any compatible provider
+```
+
+Search still embeds questions with nomic-embed-text through local Ollama, because the stored vectors were built with it. Run `evaluate_crisis.py --model <model name>` on any new model before using it.
 
 ## API
 

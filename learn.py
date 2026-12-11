@@ -7,7 +7,7 @@ explains the passages it's given, so it can't pull a verse out of its context.
 import json
 from pathlib import Path
 
-from conversation import DEFAULT_MODEL, cited_answer
+from conversation import cited_answer
 from database import DB_PATH
 from retrieval import lookup_reference
 
@@ -41,7 +41,7 @@ def lesson_list():
              "steps": [s["title"] for s in l["steps"]]} for l in LESSONS]
 
 
-def teach(lesson_id, step, *, db_path=DB_PATH, model=DEFAULT_MODEL, translation="WEBP",
+def teach(lesson_id, step, *, db_path=DB_PATH, model=None, translation="WEBP",
           generator=None, on_event=None):
     """Explain one step of a lesson; same result type and events as answer_question."""
     lesson = _BY_ID.get(lesson_id)
