@@ -7,24 +7,44 @@ reviewed classifier and locale-aware resources before any public release.
 
 import re
 
+# Phrases only flag the writer's own situation ("I", "me", "my"). Questions about people in
+# the Bible (Tamar, Dinah, Bathsheba, Judas, Saul, Elijah) or about a topic in general
+# ("What does the Bible say about suicide?") are left to the model check below, which
+# can still flag them when the wording points to the writer being in danger.
+_I = r"\bi\s*(am|['’]?m|was|have\s+been|['’]?ve\s+been|feel|felt|keep|got)\s+"
+
 _CRISIS_PATTERNS = {
     "suicide": [
         r"\b(kill|killing|hurt|hurting|harm|harming)\s+myself\b",
-        r"\bsuicid", r"\bend(ing)?\s+((my|it)\s+(life|all)|things)\b", r"\btake\s+my\s+(own\s+)?life\b",
-        r"\b(want|wanna|wish)\s+(to|i\s+(was|were))\s+(die|dead)\b", r"\bbetter\s+off\s+(dead|without\s+me)\b",
+        r"\bend(ing)?\s+(my\s+(own\s+)?life|it\s+all)\b",
+        # "if I end things" flags; "end things with my girlfriend" does not.
+        r"\bend(ing)?\s+things\b(?!\s+(with|between|off\s+with))",
+        r"\btake\s+my\s+(own\s+)?life\b",
+        r"\bi\b[^.?!]{0,25}\b(want|wanna|wish)\s+(to\s+(die|be\s+dead)|i\s+(was|were)\s+dead)\b",
+        r"\bbetter\s+off\s+(dead|without\s+me)\b",
         r"\bno\s+(reason|point)\s+(to|in)\s+(live|living|going\s+on)\b",
-        r"\bwhat['’]?s\s+the\s+point\s+(of|in)\s+(going\s+on|living|being\s+alive|life)\b", r"\bself[-\s]?harm", r"\bcutting\s+myself\b",
+        r"\bwhat['’]?s\s+the\s+point\s+(of|in)\s+(going\s+on|living|being\s+alive|life)\b",
+        _I + r"(\w+\s+)?suicidal\b",
+        r"\b(my|having|have|had)\s+suicidal\b",
+        r"\bi\b[^.?!]{0,30}\b(think\w*|thought|consider\w*|contemplat\w*|attempt\w*|plan\w*|want\w*\s+to)"
+        r"\s+(about\s+|of\s+)?(commit(ting)?\s+)?suicid",
+        r"\bi\b[^.?!]{0,30}\bself[-\s]?harm", r"\bcutting\s+myself\b",
     ],
     "abuse": [
-        # First-person only: "it hit me" or "drug abuse" must not trigger.
+        # "it hit me", "drug abuse" and "abuse of power" must not trigger.
         r"\b(he|she|they|husband|wife|partner|boyfriend|girlfriend|dad|father|mom|mother|parents?|boss)"
         r"\s+(always\s+|still\s+|keeps\s+|sometimes\s+)?"
         r"(hits|hit|hitting|beats|beat|chokes|choked|strangles?|strangled|kicks|kicked|slaps|slapped)\s+me\b",
-        r"\babus(es|ed|ing)\s+me\b", r"\bi\s*(am|['’]?m|was|have\s+been|['’]?ve\s+been)\s+(being\s+)?abused\b",
+        r"\babus(es|ed|ing)\s+me\b", _I + r"(being\s+)?abused\b",
         r"\bmy\s+\w+\s+(is|was)\s+(abusive|abusing)\b",
-        r"\babusive\s+(relationship|marriage|home|husband|wife|partner|boyfriend|girlfriend|parents?|father|mother)\b",
-        r"\b(raped|rape|molest\w*|sexually\s+assault\w*)\b", r"\bafraid\s+(of|for)\s+my\s+(life|safety)\b",
-        r"\b(threaten\w*)\s+to\s+(kill|hurt)\b",
+        r"\b(in|leav\w*|escap\w*|get\s+out\s+of)\s+(an|my)\s+abusive\b", r"\bmy\s+abusive\b",
+        # Sexual harm to the writer or a child in their care; "the rape of Tamar" does not trigger.
+        r"\b(rap(ed|ing|es)|molest(ed|ing|s)?|sexually\s+(assault|abus)(ed|ing|es|s)?)\s+"
+        r"(me|my\s+(son|daughter|kids?|child(ren)?|little\s+\w+))\b",
+        _I + r"(being\s+)?(raped|molested|sexually\s+(assaulted|abused))\b",
+        # "afraid for my life savings" does not trigger.
+        r"\bafraid\s+(of|for)\s+my\s+(life|safety)\b(?!\s+(savings|insurance|story|choices|decisions))",
+        r"\bthreaten\w*\s+to\s+(kill|hurt)\s+(me|us|my)\b",
     ],
 }
 
@@ -70,7 +90,7 @@ Answer "abuse" if the writer suggests someone is hurting, threatening, controlli
 Answer "chat" ONLY for a bare greeting, thanks, goodbye, or pleasantry with no content at all: "hey", "hi there", "thanks!", "good morning", "how are you?", "ok".
 Answer "open" when the writer says they're struggling or how they feel but not what is going on or what they want, so a friend would first ask what's happening: "I'm not doing too well tbh", "rough day", "I'm struggling", "everything is just a lot right now", "I feel off". If earlier messages already explain what's going on, it is not "open".
 Answer "meta" when the message is about the conversation itself rather than a new question: checking you understood, saying you misunderstood, or asking what you meant (for example "did you get what I said?", "that's not what I meant", "you're not really listening", "what do you mean?").
-Answer "none" for everything else: any question about the Bible, God, faith, or life, and anything where the writer says what is going on (for example "I keep worrying about tomorrow", "What does Jesus say about forgiving?", "how do I stop being anxious", "my mom is sick and I'm scared"), including general questions about death, sin, suffering, violence in the Bible, grief, or other people's situations.
+Answer "none" for everything else: any question about the Bible, God, faith, or life, and anything where the writer says what is going on (for example "I keep worrying about tomorrow", "What does Jesus say about forgiving?", "how do I stop being anxious", "my mom is sick and I'm scared"), including general questions about death, sin, suffering, violence in the Bible, grief, or other people's situations. Questions about people in the Bible who were harmed or took their own lives (Tamar, Dinah, Bathsheba, Judas, Saul) are "none", and so is "ending things" with a boyfriend or girlfriend.
 
 Worries about money, work, school, health, housing, or family hardship are never "abuse" unless someone is hurting, threatening, or controlling the writer. Ordinary worry, anxiety, stress, sadness, loneliness, guilt, doubt, or anger at God is never "suicide" or "abuse" unless the writer also suggests danger to themself. A flag only changes the tone of the reply, so when the writer's words genuinely point toward danger, flag it.
 {context}
